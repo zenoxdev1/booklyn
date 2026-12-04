@@ -70,7 +70,7 @@ with sync_playwright() as p:
         m = {'id': 'm%d' % i, 'code': code, 'name': code + ' course', 'kw': code.lower(), 'h': 20 + i * 90, 'units': 3, 'titles': [{'topic': 'Topic ', 'chapter': 'Chapter '}.get(ul, 'Week ') + str(n) for n in (1, 2, 3)], 'base': {}}
         if ul: m['ul'] = ul
         return m
-    STATE = {'schema': 1, 'name': 'T', 'activeSem': 's1', 'coins': 0, 'sems': [{'id': 's1', 'name': 'S1', 'start': '2026-09-14', 'demo': False, 'finished': False, 'modules': [mod(1, 'AAA'), mod(2, 'BBB', 'topic'), mod(3, 'CCC', 'chapter')]}]}
+    STATE = {'schema': 1, 'tour': True, 'name': 'T', 'activeSem': 's1', 'coins': 0, 'sems': [{'id': 's1', 'name': 'S1', 'start': '2026-09-14', 'demo': False, 'finished': False, 'modules': [mod(1, 'AAA'), mod(2, 'BBB', 'topic'), mod(3, 'CCC', 'chapter')]}]}
     c = b.new_context(viewport={'width': 1100, 'height': 900}); pg = c.new_page(); errs = []
     pg.on('pageerror', lambda e: errs.append(str(e)))
     pg.goto(BASE + '/app/index.html'); pg.evaluate("s=>localStorage.setItem('booklyn:state',JSON.stringify(s))", STATE); pg.reload(); pg.wait_for_timeout(500)

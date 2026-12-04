@@ -1,7 +1,7 @@
 import { json, currentUser, sameOrigin } from './_lib.js';
-import { runPipeline, isQuotaError, MAX_MATERIAL } from './_quizlib.mjs';
+import { runPipeline, isQuotaError, MAX_MATERIAL, LANGS, LEVELS } from './_quizlib.mjs';
 
-// POST /api/quiz { sections: [{ title, text, ref }], n }
+// POST /api/quiz { sections: [{ title, text, ref }], n, lang?: 'auto'|'en'|'de'|'es'|'fr', level?: 'easy'|'mixed'|'hard' }
 //   -> { ok, questions: [{ q, o: [4 options], a: index, e, evidence, concept, title, ref }], rejected, reason, subject }
 // The pipeline (analyse, write, check, replace) lives in _quizlib.mjs. One request is limited per user and per day
 // so the free allowance is never exceeded; each request makes 3 to 5 model calls.
@@ -33,7 +33,9 @@ export async function onRequestPost({ request, env }) {
 
   let result;
   try {
-    result = await runPipeline({ ai: env.AI, model: env.AI_MODEL || DEFAULT_MODEL, sections, n });
+    const lang = Object.prototype.hasOwnProperty.call(LANGS, body && body.lang) ? body.lang : 'auto';
+    const level = LEVELS.includes(body && body.level) ? body.level : 'mixed';
+    result = await runPipeline({ ai: env.AI, model: env.AI_MODEL || DEFAULT_MODEL, sections, n, lang, level });
   } catch (e) {
     // Workers AI answers with an error like "daily free allocation of 10,000 neurons" once the allowance is gone: report it as the limit it is.
     if (isQuotaError(e)) return json({ ok: false, error: 'limit' }, 429);

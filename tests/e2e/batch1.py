@@ -15,7 +15,7 @@ def check(name, cond, extra=''):
     print(('PASS ' if cond else 'FAIL ') + name + ((' :: ' + str(extra)) if (extra and not cond) else ''))
     if not cond: FAILS.append(name)
 
-STATE = {'schema': 1, 'name': 'T', 'activeSem': 's1', 'sems': [{'id': 's1', 'name': 'Sem 1', 'start': '2026-09-14', 'demo': False, 'finished': False,
+STATE = {'schema': 1, 'tour': True, 'name': 'T', 'activeSem': 's1', 'sems': [{'id': 's1', 'name': 'Sem 1', 'start': '2026-09-14', 'demo': False, 'finished': False,
   'modules': [{'id': 'm1', 'code': 'NET', 'name': 'Networks', 'kw': 'network', 'h': 215, 'units': 4, 'titles': ['One', 'Two', 'Three', 'Four'], 'base': {}}]}]}
 
 VOC = ['router','packet','protocol','segment','address','gateway','frame','switch','subnet','header','payload','checksum','session','buffer','socket','firewall','tunnel','latency','bandwidth','datagram']
@@ -232,7 +232,7 @@ with sync_playwright() as p:
 
     # a hostile pasted backup (script in an id) is refused
     bad_state = {'schema': 1, 'sems': [{'id': 'a"><img src=x onerror=alert(1)>', 'modules': []}], 'deadlines': [], 'lastImport': []}
-    pg.evaluate("document.querySelector('details').open=true")
+    pg.evaluate("document.querySelector('#bk').closest('details').open=true")
     pg.fill('#bk', json.dumps(bad_state)); pg.click('[data-a="restore"]'); pg.wait_for_timeout(600)
     check('hostile pasted backup is refused', 'not a valid' in toast(pg).lower() and pg.locator('#restorebox').count() == 0, toast(pg))
 

@@ -18,7 +18,7 @@ def mod(i, code, h, units=4):
     return {'id': 'm%d' % i, 'code': code, 'name': code + ' course', 'kw': code.lower(), 'h': h, 'units': units, 'titles': ['t%d' % u for u in range(units)], 'base': {}}
 def sem(i, name, mods):
     return {'id': 's%d' % i, 'name': name, 'start': '2026-0%d-14' % (i + 1), 'demo': False, 'finished': i == 1, 'modules': mods}
-STATE = {'schema': 1, 'name': 'T', 'activeSem': 's2', 'sems': [
+STATE = {'schema': 1, 'tour': True, 'name': 'T', 'activeSem': 's2', 'sems': [
     sem(1, 'Semester 1', [mod(1, 'NET', 215), mod(2, 'DAT', 20), mod(3, 'LAW', 130), mod(4, 'MAT', 300), mod(5, 'PRG', 60)]),
     sem(2, 'Semester 2', [mod(6, 'ECO', 170), mod(7, 'BIO', 90)]),
     sem(3, 'Semester 3', [mod(8, 'ART', 330), mod(9, 'GEO', 45), mod(10, 'CHE', 250)])]}

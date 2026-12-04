@@ -17,7 +17,7 @@ def check(name, cond, extra=''):
     if not cond: FAILS.append(name)
 
 def mod(i, code): return {'id': i, 'code': code, 'name': code, 'kw': '', 'h': 20, 'units': 4, 'titles': ['Week %d' % k for k in range(1, 5)], 'base': {}}
-STATE = {'schema': 1, 'name': 'T', 'activeSem': 's1', 'sems': [{'id': 's1', 'name': 'Sem 1', 'start': '2026-09-14', 'demo': False, 'finished': False, 'modules': [mod('mc', 'MATH')]}], 'lit': {'mc:1': 5}}
+STATE = {'schema': 1, 'tour': True, 'name': 'T', 'activeSem': 's1', 'sems': [{'id': 's1', 'name': 'Sem 1', 'start': '2026-09-14', 'demo': False, 'finished': False, 'modules': [mod('mc', 'MATH')]}], 'lit': {'mc:1': 5}}
 
 with sync_playwright() as p:
     b = p.chromium.launch()

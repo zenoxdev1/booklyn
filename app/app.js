@@ -16,6 +16,7 @@ import * as VY from './js/voyage.js';
 import * as LOT from './js/lot.js';
 import * as VT from './js/traffic.js';
 import * as XF from './js/xfer.js';
+import * as PL from './js/plan.js';
 import {_t,_pl,_tf,LOC,LANGS,getLang,setLang} from './js/i18n.js';
 (function(){
 'use strict';
@@ -119,9 +120,9 @@ var MIGRATIONS = {
      Old data is copied to a backup key before migrating. */
 };
 function blank(){
-  return {schema:SCHEMA,name:'',theme:'system',activeSem:null,sems:[],lit:{},seen:{},notes:{},tasksDone:{},deadlines:[],lastImport:[],lastBackup:0,snoozeBackup:0,coins:0,rentAt:0,lvl:{},pin:{},deco:{},paid:{},shields:0,iliasKnown:{},iliasDismissed:{},iliasHash:{},iliasImported:{},iliasLast:0,scenery:{},sceneOwn:{},aiOpt:false,how:{},iliasCourseMap:{},questions:[],qRemind:'daily',qNotify:false,qNotified:'',snotes:[],goals:[],final:{},traffic:{cars:[],peds:[]}};
+  return {schema:SCHEMA,name:'',theme:'system',activeSem:null,sems:[],lit:{},seen:{},notes:{},tasksDone:{},deadlines:[],lastImport:[],lastBackup:0,snoozeBackup:0,coins:0,rentAt:0,lvl:{},pin:{},deco:{},paid:{},shields:0,iliasKnown:{},iliasDismissed:{},iliasHash:{},iliasImported:{},iliasLast:0,scenery:{},sceneOwn:{},aiOpt:false,how:{},iliasCourseMap:{},questions:[],qRemind:'daily',qNotify:false,qNotified:'',snotes:[],goals:[],final:{},traffic:{cars:[],peds:[]},ledger:[],qprefs:{lang:'auto',level:'mixed',len:5,src:{}},gentle:true,cars:true,onb:false,calView:'month',rem:{}};
 }
-function fill(s){var d=blank();Object.keys(d).forEach(function(k){if(s[k]===undefined)s[k]=d[k];});return s;}
+function fill(s){var d=blank();if(s.gentle===undefined&&Array.isArray(s.sems)&&s.sems.length)s.gentle=false;Object.keys(d).forEach(function(k){if(s[k]===undefined)s[k]=d[k];});return s;}
 /* Untrusted data (backup files, the cloud copy) is cleaned before it is used: ids are checked because they end up in the page, text is trimmed, odd keys are dropped. */
 var ID_OK=/^[A-Za-z0-9_-]{1,40}$/;
 function scrub(v,d){
@@ -168,6 +169,12 @@ function clean(s){
   s.goals=OB.clean(s.goals,qAlive,MAXU);
   s.final=FN.clean(s.final,qAlive);
   s.traffic=VT.cleanState(s.traffic);
+  s.ledger=PL.cleanLedger(s.ledger);
+  var rm={};if(s.rem&&typeof s.rem==='object'&&!Array.isArray(s.rem))Object.keys(s.rem).slice(0,3000).forEach(function(k){var p=k.split(':');if(/^[A-Za-z0-9_-]{1,40}:\d{1,2}$/.test(k)&&qAlive[p[0]]&&/^\d{4}-\d{2}-\d{2}$/.test(String(s.rem[k])))rm[k]=String(s.rem[k]);});s.rem=rm;
+  s.gentle=!!s.gentle;s.cars=s.cars!==false;s.onb=!!s.onb;s.tour=!!s.tour;s.calView=s.calView==='list'?'list':'month';
+  var qp=s.qprefs&&typeof s.qprefs==='object'&&!Array.isArray(s.qprefs)?s.qprefs:{},sr={};
+  if(qp.src&&typeof qp.src==='object'&&!Array.isArray(qp.src))Object.keys(qp.src).slice(0,2000).forEach(function(k){if(ID_OK.test(k)&&(qp.src[k]==='off'||qp.src[k]==='first'))sr[k]=qp.src[k];});
+  s.qprefs={lang:['auto','en','de','es','fr'].indexOf(qp.lang)>-1?qp.lang:'auto',level:['easy','mixed','hard'].indexOf(qp.level)>-1?qp.level:'mixed',len:+qp.len===10?10:5,src:sr};
   if(QS.MODES.indexOf(s.qRemind)<0)s.qRemind='daily';
   s.qNotify=!!s.qNotify;s.qNotified=/^\d{4}-\d{2}-\d{2}$/.test(String(s.qNotified))?s.qNotified:'';
   if(s.activeSem!==null&&!ID_OK.test(String(s.activeSem)))s.activeSem=null;
@@ -262,6 +269,8 @@ function natInfo(k){
   var iv=LV[Math.min(state.lvl[k]||0,2)],age=(Date.now()-t)/864e5;
   if(age<iv)return {state:'lit',left:Math.max(1,Math.ceil(iv-age)),until:t+iv*864e5};
   if(age<iv+FADE)return {state:'fading',left:Math.max(1,Math.ceil(iv+FADE-age)),until:t+(iv+FADE)*864e5};
+  /* gentle mode: a light that was not renewed in time stays on, marked as due for review, and nothing is lost */
+  if(state.gentle)return {state:'fading',left:0,until:0,due:true};
   return null;
 }
 function litInfo(k){
@@ -289,7 +298,7 @@ function collectRent(){
   var days=Math.floor((now-state.rentAt)/864e5);if(days<1)return 0;
   var pay=Math.min(days,RENT_STORE)*rentPerDay();
   state.rentAt=days>RENT_STORE?now:state.rentAt+days*864e5;
-  state.coins+=pay;save();return pay;
+  state.coins+=pay;if(pay)PL.addLedger(state.ledger,pay,_t("Rent from your guests"),'');save();return pay;
 }
 var MAXU=30;
 /* how a unit is called in this module: Week, Topic or Chapter */
@@ -433,7 +442,7 @@ function sampleMods(){
 function setupMods(){
   var out=[];
   ui.setup.mods.forEach(function(m,i){
-    var code=String(m.code).trim().toUpperCase().slice(0,8);if(!code)return;
+    var nm0=String(m.name||'').trim(),code=String(m.code).trim().toUpperCase().slice(0,8)||(nm0?PL.autoCode(nm0,modCodes(i)):'');if(!code)return;
     var N=clamp(parseInt(m.units,10)||14,1,MAXU),st=[];for(var u=0;u<N;u++)st.push('ready');
     out.push({id:'s'+i,code:code,name:m.name,h:HUES[(state.sems.length*3+i)%HUES.length],N:N,st:st,link:'',nocount:true});
   });
@@ -548,7 +557,7 @@ function bldgSVG(m,x0,y0,x1,y1,idx,I){
   var fl='',wl='',wo='',wg='',T=[[.14,.4],[.6,.86]];
   for(var u=1;u<=N;u++){
     var z0=zb+(u-1)*fh,z1=zb+u*fh,st=m.st[u-1];
-    fl+='<polygon class="fl fl-l fl-'+st+'" points="'+pts([iso(x0,y1,z0),iso(x1,y1,z0),iso(x1,y1,z1),iso(x0,y1,z1)])+'">'+(I&&!m.nocount&&(st==='lit'||st==='fading')?'<title>'+esc(m.code+_t(" · floor ")+u+' · '+guestName(m.k||m.code,u)+(st==='fading'?_t(" (leaving soon)"):_t(" lives here"))+(function(){var q=natInfo((m.k||m.id||m.code)+':'+u);return q&&q.until&&!(state.pin&&state.pin[(m.k||m.id||m.code)+':'+u])?' · '+fmtLeft(q.until-Date.now(),true)+_t(" left"):'';})())+'</title>':'')+'</polygon>'
+    fl+='<polygon class="fl fl-l fl-'+st+'" points="'+pts([iso(x0,y1,z0),iso(x1,y1,z0),iso(x1,y1,z1),iso(x0,y1,z1)])+'">'+(I&&!m.nocount&&(st==='lit'||st==='fading')?'<title>'+esc(m.code+_t(" · floor ")+u+' · '+guestName(m.k||m.code,u)+(st==='fading'?(natInfo((m.k||m.id||m.code)+':'+u)||{}).due?_t(" (due for review)"):_t(" (leaving soon)"):_t(" lives here"))+(function(){var q=natInfo((m.k||m.id||m.code)+':'+u);return q&&q.until&&!(state.pin&&state.pin[(m.k||m.id||m.code)+':'+u])?' · '+fmtLeft(q.until-Date.now(),true)+_t(" left"):'';})())+'</title>':'')+'</polygon>'
       +'<polygon class="fl fl-r fl-'+st+'" points="'+pts([iso(x1,y1,z0),iso(x1,y0,z0),iso(x1,y0,z1),iso(x1,y1,z1)])+'"/>';
     if(st!=='empty'){
       var za=z0+fh*.18,zc=z0+fh*.8,wc='w w-'+st,buf='';
@@ -813,7 +822,7 @@ function cityBox(mods,o){
   mods.forEach(function(m){tot+=m.N;m.st.forEach(function(s){if(isOn(s))lit++;});});
   var cls='city'+(o.full?' full':'')+(o.build?' build':'')+(I?'':' static')+' bg-'+(o.scene||sceneKey());
   var h='<section class="'+cls+'"'+(o.traffic?' data-tr="1"':'')+' aria-label="'+esc(o.label||_t("Your district"))+'"><div class="cityvp"'+(I?' data-pz="1"':'')+'>'+citySVG(mods,o)+'</div>';
-  if(o.title) h+='<div class="cstat"><span>'+esc(o.title)+'</span><b>'+_tf('{l} of {t} floors lit',{l:lit,t:tot})+'</b><i class="cbar"><u style="width:'+(tot?Math.round(lit/tot*100):0)+'%"></u></i>'+(o.coins!==undefined?'<button class="ccoin" data-a="go" data-to="#/shop"><i class="cdot"></i>'+o.coins+_t(" coins")+(o.rent?' · +'+o.rent+_t("/day · next in ")+cdSpan((state.rentAt||Date.now())+864e5,true):'')+(_t(" · Shop")+"</button>"):'')+'</div>';
+  if(o.title) h+='<div class="cstat"><span>'+esc(o.title)+'</span><b>'+_tf('{l} of {t} floors lit',{l:lit,t:tot})+'</b><i class="cbar"><u style="width:'+(tot?Math.round(lit/tot*100):0)+'%"></u></i>'+(o.coins!==undefined?'<button class="ccoin" data-a="go" data-to="#/coins"><i class="cdot"></i>'+o.coins+_t(" coins")+(o.rent?' · +'+o.rent+_t("/day · next in ")+cdSpan((state.rentAt||Date.now())+864e5,true):'')+(_t(" · Details")+"</button>"):'')+'</div>';
   if(I) h+=("<div class=\"cctl\"><button class=\"cbtn\" data-a=\"czoom\" data-d=\"1\" aria-label=\""+_t("Zoom in")+"\">＋</button><button class=\"cbtn\" data-a=\"czoom\" data-d=\"-1\" aria-label=\""+_t("Zoom out")+"\">−</button><button class=\"cbtn\" data-a=\"creset\" aria-label=\""+_t("Reset the view")+"\">⌖</button>")
     +(o.full?("<button class=\"cbtn\" data-a=\"cclose\" aria-label=\""+_t("Close the full screen view")+"\">✕</button>"):("<button class=\"cbtn\" data-a=\"cfull\" aria-label=\""+_t("Open the city full screen")+"\">⛶</button>"))+'</div>';
   if(o.legend!==false) h+=("<div class=\"clegend\"><span><i class=\"lg-lit\"></i>"+_t("Lights on")+"</span><span><i class=\"lg-progress\"></i>"+_t("In progress")+"</span><span><i class=\"lg-fading\"></i>"+_t("Fading")+"</span><span><i class=\"lg-ready\"></i>"+_t("Ready")+"</span><span><i class=\"lg-empty\"></i>"+_t("Waiting for files")+"</span></div>");
@@ -946,6 +955,7 @@ function trafficFrame(now){
 function trafficKick(){
   var city=document.querySelector('.city[data-tr]');if(!city||!ui.trafGeo)return;
   var calm=window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if(state.cars===false){if(TR.raf){cancelAnimationFrame(TR.raf);TR.raf=0;}moverPlace([],'tr');return;}   /* the student switched the moving cars off */
   trafficSync();trafficDraw();            /* right away, so a new picture is never empty */
   if(calm){if(TR.raf){cancelAnimationFrame(TR.raf);TR.raf=0;}return;}
   if(!TR.raf){TR.last=0;TR.raf=requestAnimationFrame(trafficFrame);}
@@ -954,7 +964,7 @@ function trafficBuy(kind,type,hue){
   var g=ui.trafGeo||{C:1,R:1},cap=VT.capacity(g.C,g.R),list=kind==='car'?state.traffic.cars:state.traffic.peds;
   if(list.length>=(kind==='car'?cap.cars:cap.peds)){toast(_t("There is no more room on your streets. Add buildings or a semester for more."));return;}
   if(!canPay(PRICE.vehicle)){toast(_t("Not enough coins yet."));return;}
-  pay(PRICE.vehicle);var id='v'+uid().replace(/[^A-Za-z0-9_-]/g,'').slice(0,12);
+  pay(PRICE.vehicle,kind==='car'?_t("A car for your streets"):_t("A person for your streets"));var id='v'+uid().replace(/[^A-Za-z0-9_-]/g,'').slice(0,12);
   if(kind==='car')list.push({id:id,t:type,h:hue});else list.push({id:id,k:type,h:hue});
   ui.trTry=null;save();render();toast(_t("Bought. It is already driving around."));
 }
@@ -1010,7 +1020,7 @@ document.addEventListener('wheel',function(e){
   ui.cityT=zoomAt({x:ui.cityT.x,y:ui.cityT.y,k:ui.cityT.k},vpoint(e.clientX,e.clientY),ui.cityT.k*Math.exp(-e.deltaY*.0018));applyCity();
 },{passive:false});
 document.addEventListener('toggle',function(e){if(e.target&&e.target.id==='devtools')ui.devOpen=e.target.open;},true);
-document.addEventListener('keydown',function(e){if(e.key==='Escape'&&ui.cityFull){ui.cityFull=false;render();}});
+document.addEventListener('keydown',function(e){if(e.key==='Escape'&&ui.prev){ui.prev=null;render();return;}if(e.key==='Escape'&&ui.tour){tourEnd();return;}if(e.key==='Escape'&&ui.cityFull){ui.cityFull=false;render();}});
 
 /* ================= routing ================= */
 var memHash='#/';try{memHash=location.hash||'#/';}catch(e){}
@@ -1314,13 +1324,15 @@ function route(){
   if(p[0]==='deadlines') return {name:'deadlines'};
   if(p[0]==='settings') return {name:'settings'};
   if(p[0]==='shop') return {name:'shop'};
+  if(p[0]==='coins') return {name:'coins'};
+  if(p[0]==='plan') return {name:'plan'};
   if(p[0]==='search') return {name:'search'};
   if(p[0]==='today') return {name:'today'};
   if(p[0]==='questions') return {name:'questions'};
   if(p[0]==='goals') return {name:'goals'};
   if(p[0]==='account') return {name:'account'};
   if(p[0]==='file'){var ff=fileById(p[1]);return ff?{name:'file',f:ff}:{name:'campus'};}
-  if(p[0]==='setup') return {name:'setup'};
+  if(p[0]==='setup') return {name:'setup',mode:p[1]==='module'?'module':''};
   if(p[0]==='m'){
     var m=M(p[1]); if(!m) return {name:'campus'};
     if(p[2]==='final') return {name:'final',m:m};
@@ -1360,32 +1372,133 @@ function vCampus(){
   var h=(SYNC.conflict?("<div class=\"notice warn stack\"><p style=\"margin:0\"><strong>"+_t("Your cloud copy and this device differ.")+"</strong>"+_t(" Open Settings to choose which one to keep.")+"</p><div class=\"row\"><button class=\"btn small\" data-a=\"go\" data-to=\"#/settings\">"+_t("Open Settings")+"</button></div></div>"):'')+(backupDue()?("<div class=\"notice stack\"><p style=\"margin:0\"><strong>"+_t("Protect your work.")+"</strong> ")+(state.lastBackup?_t("Your last backup is more than a week old."):_t("You have no backup yet."))+(_t(" If you clear this browser’s data, your semesters and progress are gone.")+"</p><div class=\"row\"><button class=\"btn small\" data-a=\"dlbackup\">"+_t("Download backup")+"</button><button class=\"btn small ghost\" data-a=\"snoozebk\">"+_t("Remind me in 3 days")+"</button></div></div>"):'')+("<header class=\"stack\"><div class=\"sem\"><p class=\"eyebrow\">"+_t("Week "))+weekNo(sem)+' · '+fmt(new Date())+'</p></div>'
    +("<div class=\"sem\"><label class=\"sr\" for=\"semsel\">"+_t("Semester")+"</label><select id=\"semsel\" data-c=\"sem\">")+state.sems.map(function(s){return '<option value="'+s.id+'"'+(s.id===sem.id?' selected':'')+'>'+esc(s.name)+(s.finished?_t(" (finished)"):'')+'</option>';}).join('')+("<option value=\"__new\">"+_t("＋ New semester…")+"</option></select></div>")
    +'<h1 tabindex="-1" id="h1">'+(state.name?_t("Hello, ")+esc(state.name):_t("Keep your lights on"))+'</h1>'
-   +("<p class=\"lede\">"+_t("Tap a building to open its weeks, or pick a module below.")+"</p></header>");
+   +("<p class=\"lede\">"+_t("Tap a building to open its weeks, or search for a module.")+"</p></header>");
   var bld=ui.cityBuild;if(bld)setTimeout(function(){ui.cityBuild=false;},4500);
   var dls=state.sems.length>1?state.sems.map(function(x){return {id:x.id,name:x.name,mods:cityMods(x),active:x.id===sem.id};}):null;
+  h+=quickBarHTML(sem);
   h+=cityBox(cityMods(sem),{interactive:true,build:bld,full:ui.cityFull,title:sem.name,coins:state.coins,rent:rentPerDay(),districts:dls,traffic:true});
+  h+=cityKeyHTML(sem);
+  h+=onboardHTML(sem);
+  var due0=planDueNow();if(due0)h+='<section class="card row between"><div><h3>'+due0+_pl(due0,' thing needs you today',' things need you today')+'</h3><p class="foot" style="margin:0">'+_t("Deadlines, questions and review reminders that are due or overdue.")+'</p></div><button class="btn" data-a="go" data-to="#/plan">'+_t("Open the plan")+'</button></section>';
   if(dls)h+='<div class="row cityrow"><button class="btn small ghost" data-a="cityall" aria-pressed="'+(ui.cityAll?'true':'false')+'">'+(ui.cityAll?_t("Focus on this semester"):_t("See all semesters"))+'</button></div>';
   if(n) h+=("<section class=\"card accent stack\"><p class=\"eyebrow\">"+_t("Next up")+"</p><h2>")+esc(n.m.code)+' · '+esc(n.m.titles[n.u-1])+'</h2><p class="lede">'+esc(n.why)+'</p><div class="row"><button class="btn light" data-a="go" data-to="#/m/'+n.m.id+'/'+n.u+("/study\">"+_t("Start block")+"</button><button class=\"btn ghost\" data-a=\"go\" data-to=\"#/m/")+n.m.id+'/'+n.u+("\">"+_t("Open unit")+"</button><button class=\"btn ghost\" data-a=\"go\" data-to=\"#/today\">"+_t("Study today")+"</button></div></section>");
-  else if(!pending().length&&!FILES.some(function(f){return f.sem===sem.id;})&&!sem.demo) h+=("<section class=\"card stack\"><h3>"+_t("Add your first files")+"</h3><p class=\"lede\">"+_t("Drop your slides and scripts into the Port. Booklyn suggests where each one belongs.")+"</p><div class=\"row\"><button class=\"btn\" data-a=\"go\" data-to=\"#/port\">"+_t("Open the Port")+"</button></div></section>");
+  else if(state.onb&&!pending().length&&!FILES.some(function(f){return f.sem===sem.id;})&&!sem.demo) h+=("<section class=\"card stack\"><h3>"+_t("Add your first files")+"</h3><p class=\"lede\">"+_t("Drop your slides and scripts into the Port. Booklyn suggests where each one belongs.")+"</p><div class=\"row\"><button class=\"btn\" data-a=\"go\" data-to=\"#/port\">"+_t("Open the Port")+"</button></div></section>");
   h+=qCardHTML(sem,3);
   h+=goalCardHTML(sem);
   if(p) h+='<section class="card row between"><div><h3>'+p+_pl(p,' file waiting in the Port',' files waiting in the Port')+("</h3><p class=\"lede\">"+_t("Review where they belong, then import.")+"</p></div><button class=\"btn\" data-a=\"go\" data-to=\"#/port\">"+_t("Review")+"</button></section>");
   if(ups.length) h+=("<section class=\"stack\"><div class=\"row between\"><h2>"+_t("Coming up")+"</h2><button class=\"link\" data-a=\"go\" data-to=\"#/deadlines\">"+_t("All deadlines")+"</button></div><ul class=\"list\">")
    +ups.map(function(d){var m=d.mod?M(d.mod):null;return '<li><div class="item"><span class="floor" style="--h:'+(m?m.h:0)+'">'+(m?esc(m.code.slice(0,2)):'•')+'</span><div class="grow"><div class="t">'+esc(d.title)+'</div><div class="s">'+(m?esc(m.code)+' · ':'')+fmt(d.date)+'</div></div><span class="chip">'+rel(d)+'</span></div></li>';}).join('')+'</ul></section>';
-  h+=("<section class=\"stack\"><h2>"+_t("Modules")+"</h2><div class=\"grid2\">")
-   +sem.modules.map(function(m){var c=litCount(m);return '<button class="item modcard" data-a="go" data-to="#/m/'+m.id+'"><div class="mini" style="width:100%"><span class="floor" style="--h:'+m.h+'">'+c+'</span><div class="grow"><div class="t">'+esc(m.name)+'</div><div class="s">'+esc(m.code)+' · '+c+_t(" of ")+m.units+(_t(" lights on")+"</div></div></div><div class=\"bar\" style=\"width:100%\"><i style=\"width:")+Math.round(c/m.units*100)+'%"></i></div></button>';}).join('')+'</div></section>'+foot();
+  h+=foot();
   return h;
 }
 
+/* ----- where a file goes: shown while it waits, after the import, and on every file so it can be moved at any time ----- */
+function destLabel(f){
+  var m=f.mod?M(f.mod):null;
+  if(!m)return '<span class="chip warn">'+_t("No module chosen yet")+'</span>';
+  var sm=semOf(m.id),t=m.titles[f.unit-1]||'',def=UL(m)+f.unit;
+  return (sm?esc(sm.name)+' › ':'')+'<strong>'+esc(m.code)+'</strong> · '+esc(m.name)+' › '+esc(def)+(t&&t!==def?' · '+esc(t):'');
+}
+function destSelects(f){
+  var sm=(f.sem&&state.sems.filter(function(s){return s.id===f.sem;})[0])||(f.mod&&semOf(f.mod))||curSem(),m=f.mod?M(f.mod):null,N=m?m.units:14;
+  if(!sm)return '';
+  return '<div class="sel"><label class="sr" for="m-'+f.id+'">'+esc(_t("Module for ")+f.name)+'</label><select id="m-'+f.id+'" data-c="mod"><option value="">'+_t("Choose a module…")+'</option>'
+   +sm.modules.map(function(x){return '<option value="'+x.id+'"'+(x.id===f.mod?' selected':'')+'>'+esc(x.code)+' · '+esc(x.name)+'</option>';}).join('')+'</select>'
+   +'<label class="sr" for="u-'+f.id+'">'+esc(_t("Unit for ")+f.name)+'</label><select id="u-'+f.id+'" data-c="unit">'
+   +Array.apply(null,{length:N}).map(function(_,i){return '<option value="'+(i+1)+'"'+(i+1===f.unit?' selected':'')+'>'+esc(UL(f.mod)+(i+1))+'</option>';}).join('')+'</select></div>';
+}
+/* after an import: every file with its destination, and a way to put it somewhere else */
+function importedReviewHTML(){
+  var rows=state.lastImport.map(fileById).filter(function(f){return f&&f.status==='imported';}).slice(0,80);
+  if(!rows.length)return '';
+  return '<details class="stack" style="margin-top:6px"'+(ui.reviewOpen?' open':'')+'><summary>'+_t("Check where each file went")+'</summary><p class="foot">'+_t("Wrong place? Pick another module or week. The file moves right away, and its notes and questions stay attached.")+'</p><ul class="list">'
+   +rows.map(function(f){return '<li><div class="pfile" data-f="'+f.id+'"><div class="t" style="font-weight:600;overflow-wrap:anywhere">'+esc(f.path||f.name)+'</div><div class="dest foot">'+_t("Now in: ")+destLabel(f)+'</div>'+destSelects(f)+'</div></li>';}).join('')+'</ul></details>';
+}
+/* what is waiting, grouped by place, so the student sees the result before importing */
+function readySummaryHTML(ready){
+  var by={};ready.forEach(function(f){var k=f.mod+':'+f.unit;by[k]=(by[k]||0)+1;});
+  var keys=Object.keys(by).sort(function(a,b){var pa=a.split(':'),pb=b.split(':'),ma=M(pa[0]),mb=M(pb[0]);return (String(ma&&ma.code).localeCompare(String(mb&&mb.code)))||(+pa[1]-+pb[1]);});
+  if(!keys.length)return '';
+  return '<ul class="destsum">'+keys.slice(0,40).map(function(k){var p=k.split(':'),m=M(p[0]);return m?'<li><span class="chip">'+esc(m.code)+' · '+esc(UL(m)+p[1])+'</span> <span class="foot">'+by[k]+_pl(by[k],' file',' files')+'</span></li>':'';}).join('')+'</ul>';
+}
+function moduleEditHTML(m){
+  function fld(label,key,val,max,hint){return '<label class="f">'+label+'<input type="text" data-c="medit" data-m="'+m.id+'" data-f="'+key+'" value="'+esc(val)+'" maxlength="'+max+'">'+(hint?'<span class="hint">'+hint+'</span>':'')+'</label>';}
+  return '<details class="card"'+(ui.modEdit===m.id?' open':'')+'><summary><h3 style="display:inline">'+_t("Module details")+'</h3></summary><div class="stack" style="margin-top:10px">'
+   +fld(_t("Module name"),'name',m.name,60,'')+fld(_t("Short code"),'code',m.code,8,_t("The label on the building."))
+   +fld(_t("Words that help sort files"),'kw',m.kw||'',400,_t("Comma separated. Optional."))
+   +'<p class="foot" style="margin:0">'+_t("Saved when you leave the field. Your files, notes and lights stay as they are.")+'</p></div></details>';
+}
+
+/* ----- preview a waiting file, then import it or discard it ----- */
+async function openPreview(id){
+  var f=fileById(id);if(!f)return;
+  var p=ui.prev={id:id,busy:true,imgs:[],parts:[],pages:0,note:'',discard:false};
+  render();
+  try{
+    var blob=await dbBlob(id),name=String(f.name||'').toLowerCase();
+    if(!blob)p.note=_t("This file is missing from storage.");
+    else if(/\.pdf$/.test(name)){
+      if(!window.pdfjsLib)await loadScript('vendor/pdf.min.js');
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc='vendor/pdf.worker.min.js';
+      var doc=await window.pdfjsLib.getDocument({data:await blob.arrayBuffer(),isEvalSupported:false,enableXfa:false}).promise;
+      p.pages=doc.numPages;
+      for(var i=1;i<=Math.min(3,doc.numPages);i++){
+        var pg=await doc.getPage(i),v1=pg.getViewport({scale:1}),v2=pg.getViewport({scale:Math.min(1.6,560/v1.width)}),cv=document.createElement('canvas');
+        cv.width=Math.ceil(v2.width);cv.height=Math.ceil(v2.height);
+        await pg.render({canvasContext:cv.getContext('2d'),viewport:v2}).promise;
+        p.imgs.push(cv.toDataURL('image/jpeg',.72));
+      }
+    }
+    else if(/\.(png|jpe?g|gif|webp)$/.test(name)&&blob.size<6e6){
+      p.imgs.push(await new Promise(function(res,rej){var r=new FileReader();r.onload=function(){res(r.result);};r.onerror=rej;r.readAsDataURL(blob);}));
+    }
+    else if(/\.(docx|pptx)$/.test(name)){
+      var t=await officeText(blob,name),slides=/\.pptx$/.test(name);
+      p.parts=(slides?t.split('\f'):[t]).map(function(x){return x.replace(/[ \t]+/g,' ').replace(/\n{3,}/g,'\n\n').trim();}).filter(Boolean).slice(0,slides?6:1).map(function(x){return x.slice(0,slides?500:2500);});
+      p.pages=slides?t.split('\f').length:0;p.slides=slides;
+      if(!p.parts.length)p.note=_t("No readable text was found in this file.");
+    }
+    else if(/\.(txt|md|csv|tex|html?|py|java|js|json|sql)$/.test(name)){p.parts=[(await blob.slice(0,6000).text()).trim().slice(0,2500)];if(!p.parts[0])p.note=_t("This file is empty.");}
+    else p.note=_t("There is no preview for this kind of file. You can still import it or discard it.");
+  }catch(e){p.note=_t("Could not read this file for a preview.");}
+  p.busy=false;
+  if(ui.prev===p)render();
+}
+function prevHTML(){
+  var p=ui.prev;if(!p)return '';
+  var f=fileById(p.id);if(!f||f.status==='imported'){ui.prev=null;return '';}
+  var can=!!(f.mod&&f.unit&&!f.dup)&&!ui.busyImport,body='';
+  if(p.busy)body='<p class="lede" role="status">'+_t("Loading the preview…")+'</p>';
+  else{
+    if(p.imgs.length)body+='<div class="pvimgs">'+p.imgs.map(function(u,i){return '<img src="'+u+'" alt="'+esc(_t("Page ")+(i+1))+'">';}).join('')+'</div>'+(p.pages>p.imgs.length?'<p class="foot">'+_t("Showing the first ")+p.imgs.length+_t(" of ")+p.pages+_t(" pages.")+'</p>':'');
+    if(p.parts.length)body+=p.parts.map(function(x,i){return '<div class="pvtxt">'+(p.slides?'<p class="eyebrow">'+esc(_t("Slide ")+(i+1))+'</p>':'')+'<pre>'+esc(x)+'</pre></div>';}).join('')+(p.slides&&p.pages>p.parts.length?'<p class="foot">'+_t("Showing the first ")+p.parts.length+_t(" of ")+p.pages+_t(" slides.")+'</p>':'');
+    if(p.note)body+='<p class="lede">'+esc(p.note)+'</p>';
+  }
+  var act=p.discard
+    ?'<p class="foot" role="alert" style="margin:0">'+_t("Discard this file? Its stored copy and details are removed from this device. This cannot be undone.")+'</p><div class="row"><button class="btn danger" data-a="prevdiscyes">'+_t("Yes, discard it")+'</button><button class="btn ghost" data-a="prevdiscno">'+_t("Cancel")+'</button></div>'
+    :'<div class="row"><button class="btn" data-a="previmp"'+(can?'':' disabled')+'>'+_t("Import this file")+'</button><button class="btn ghost danger" data-a="prevdisc">'+_t("Discard")+'</button><button class="btn ghost" data-a="prevclose">'+_t("Decide later")+'</button></div>'
+     +(f.dup?'<p class="foot">'+_t("This file is a copy of one you already have. Discard it, or close and use the other copy.")+'</p>':!f.mod||!f.unit?'<p class="foot">'+_t("Choose a module and week for this file first.")+'</p>':'');
+  return '<div class="pvback" data-a="prevclose"></div><section class="pv" role="dialog" aria-modal="true" aria-labelledby="pvt"><div class="row between"><div style="min-width:0"><p class="eyebrow">'+_t("Preview")+'</p><h2 id="pvt" style="overflow-wrap:anywhere">'+esc(f.path||f.name)+'</h2><p class="foot" style="margin:0">'+size(f.size)+' · '+_t("Goes to: ")+destLabel(f)+'</p></div><button class="btn ghost small" data-a="prevclose" aria-label="'+esc(_t("Close the preview"))+'">×</button></div><div class="pvbody">'+body+'</div><div class="pvact stack">'+act+'</div></section>';
+}
+async function previewImport(){
+  var p=ui.prev,f=p&&fileById(p.id);
+  if(!f||!f.mod||!f.unit||f.dup||ui.busyImport)return;
+  ui.busyImport=true;render();
+  var r=await IM.commitPatch(fileStore,[f],function(){return {status:'imported',include:true,confirmed:true};});
+  ui.busyImport=false;
+  if(!r.ok){render();toast(_t("Import failed. ")+ST.explainStorageError(r.error)+_t(" Your files are still waiting in the Port. Try again."));return;}
+  ui.prev=null;state.lastImport=r.changed;save();render(true);toast(r.changed.length+_pl(r.changed.length,' file',' files')+_t(" imported. Your floors are ready."));
+}
 function pendingRow(f){
   var sem=curSem(),m=f.mod?M(f.mod):null,N=m?m.units:14,held=f.flag&&!f.confirmed;
   return '<li><div class="pfile'+(held?' flag':'')+(f.include?'':' off')+'" data-f="'+f.id+'"><div class="top"><input type="checkbox" data-c="inc" '+(f.include?'checked':'')+(" aria-label=\""+_t("Include "))+esc(f.name)+'"><div class="grow" style="min-width:0"><div class="t" style="font-weight:600;overflow-wrap:anywhere">'+esc(f.path||f.name)+'</div><div class="s" style="font-size:.85rem;color:var(--muted)">'+size(f.size)+' · '+esc(f.why||'')+'</div></div>'
    +(f.dup?("<span class=\"chip warn\">"+_t("Duplicate")+"</span>"):(held?("<span class=\"chip warn\">"+_t("Check this")+"</span>"):''))+'</div>'
+   +'<div class="dest foot">'+_t("Goes to: ")+destLabel(f)+'</div>'
    +'<div class="sel"><label class="sr" for="m-'+f.id+("\">"+_t("Module for "))+esc(f.name)+'</label><select id="m-'+f.id+("\" data-c=\"mod\"><option value=\"\">"+_t("Choose a module…")+"</option>")
    +sem.modules.map(function(x){return '<option value="'+x.id+'"'+(x.id===f.mod?' selected':'')+'>'+esc(x.code)+' · '+esc(x.name)+'</option>';}).join('')+'</select>'
    +'<label class="sr" for="u-'+f.id+("\">"+_t("Unit for "))+esc(f.name)+'</label><select id="u-'+f.id+'" data-c="unit">'
    +Array.apply(null,{length:N}).map(function(_,i){return '<option value="'+(i+1)+'"'+(i+1===f.unit?' selected':'')+(">"+UL(f.mod))+(i+1)+'</option>';}).join('')+'</select></div>'
-   +(held&&!f.dup&&f.mod?'<div><button class="btn small ghost" data-a="confirm" data-id="'+f.id+("\">"+_t("Looks right")+"</button></div>"):'')
+   +'<div class="row tight"><button class="btn small" data-a="prev" data-id="'+f.id+'">'+_t("Preview")+'</button>'+(held&&!f.dup&&f.mod?'<button class="btn small ghost" data-a="confirm" data-id="'+f.id+'">'+_t("Looks right")+'</button>':'')+'</div>'
    +(held&&!f.dup&&!f.mod?("<p class=\"foot\">"+_t("Choose a module to continue.")+"</p>"):'')+verPendingHTML(f)+portRowTools(f)+'</div></li>';
 }
 /* ----- deleting files that wait in the Port (pending only; imported files are never touched) ----- */
@@ -1397,14 +1510,14 @@ function portRowTools(f){
     h+='<p class="foot" role="alert" style="margin:0">'+_t("Delete this file from the Port? Its stored content and details are removed from this device. This cannot be undone.")+'</p>'
       +'<div class="row tight"><button class="btn small danger" data-a="pdelyes"'+off+'>'+_t("Yes, delete this file")+'</button><button class="btn small ghost" data-a="pdelno">'+_t("Cancel")+'</button></div>';
   } else {
-    h+='<label class="psel"><input type="checkbox" data-c="delsel" '+(ui.sel&&ui.sel[f.id]?'checked ':'')+'aria-label="'+esc(_t("Select to delete: ")+f.name)+'"><span>'+_t("Select to delete")+'</span></label>'
-      +'<button class="btn small ghost" data-a="pdel1" data-id="'+f.id+'"'+off+'>'+_t("Delete this file")+'</button>';
+    h+='<details class="morebox"'+(ui.sel&&ui.sel[f.id]?' open':'')+'><summary>'+_t("More")+'</summary><div class="row tight"><label class="psel"><input type="checkbox" data-c="delsel" '+(ui.sel&&ui.sel[f.id]?'checked ':'')+'aria-label="'+esc(_t("Select to delete: ")+f.name)+'"><span>'+_t("Select to delete")+'</span></label>'
+      +'<button class="btn small ghost" data-a="pdel1" data-id="'+f.id+'"'+off+'>'+_t("Delete this file")+'</button></div></details>';
   }
   return h+'</div>';
 }
 function portManageHTML(list){
   var sel=ui.sel||{},ids=list.map(function(f){return f.id;}),n=ids.filter(function(i){return sel[i];}).length,all=n===ids.length&&n>0,off=portBusy()?' disabled':'';
-  var h='<section class="card stack"><h3>'+_t("Manage waiting files")+'</h3><p class="foot" style="margin:0">'+_t("Deleting here removes files that are waiting in the Port only. Files already imported into a house and floor are never touched. Deleting cannot be undone.")+'</p>'
+  var h='<details class="card stack managebox"'+(ui.portDel||n?' open':'')+'><summary>'+_t("Manage waiting files")+'</summary><p class="foot" style="margin:0">'+_t("Deleting here removes files that are waiting in the Port only. Files already imported into a house and floor are never touched. Deleting cannot be undone.")+'</p>'
     +'<div class="row" style="align-items:center"><label class="psel"><input type="checkbox" data-c="pselall" '+(all?'checked':'')+'><span>'+_t("Select all pending files")+' ('+ids.length+')</span></label>'
     +'<button class="btn small danger" data-a="pdelsel"'+(n&&!off?'':' disabled')+'>'+_t("Delete selected")+' ('+n+')</button>'
     +'<button class="btn small ghost" data-a="pdelall"'+off+'>'+_t("Empty the Port")+'</button></div>';
@@ -1415,7 +1528,7 @@ function portManageHTML(list){
       +'<p style="margin:0">'+_t("Their stored content and details are removed from this device together, and this cannot be undone. Only files waiting in the Port are removed. Imported and assigned files stay untouched.")+'</p>'
       +'<div class="row"><button class="btn small danger" data-a="pdelyes"'+off+'>'+_t("Yes, delete ")+c+_pl(c,' file',' files')+'</button><button class="btn small ghost" data-a="pdelno">'+_t("Cancel")+'</button></div></div>';
   }
-  return h+'</section>';
+  return h+'</details>';
 }
 function portResultHTML(){
   var r=ui.portRes;if(!r)return '';
@@ -1478,7 +1591,7 @@ function vPort(){
   if(state.lastImport.length&&!list.length){
     var by={};state.lastImport.forEach(function(id){var f=FILES.filter(function(x){return x.id===id;})[0];if(f&&f.status==='imported'){by[f.mod]=(by[f.mod]||0)+1;}});
     /* lastImport is synced with the progress; on a device that does not hold those files there is nothing to show or undo */
-    if(Object.keys(by).length)h+=("<section class=\"card stack\"><h3>"+_t("Imported")+"</h3><div class=\"row tight\">")+Object.keys(by).map(function(k){var m=M(k);return m?'<button class="chip" data-a="go" data-to="#/m/'+m.id+'" style="border:0;cursor:pointer">'+esc(m.code)+' · '+by[k]+'</button>':'';}).join('')+("</div><div class=\"row\"><button class=\"btn ghost small\" data-a=\"undo\">"+_t("Undo this import")+"</button></div></section>");
+    if(Object.keys(by).length)h+=("<section class=\"card stack\"><h3>"+_t("Imported")+"</h3><div class=\"row tight\">")+Object.keys(by).map(function(k){var m=M(k);return m?'<button class="chip" data-a="go" data-to="#/m/'+m.id+'" style="border:0;cursor:pointer">'+esc(m.code)+' · '+by[k]+'</button>':'';}).join('')+("</div>")+importedReviewHTML()+("<div class=\"row\"><button class=\"btn ghost small\" data-a=\"undo\">"+_t("Undo this import")+"</button></div></section>");
   }
   if(!list.length){
     return h;
@@ -1491,6 +1604,8 @@ function vPort(){
   if(ready.length){
     h+='<section class="card stack"><div class="row between"><div><h3>'+ready.length+_pl(ready.length,' ready file',' ready files')+("</h3><div class=\"foot\">"+_t("Booklyn is sure where these belong. Looking through them is optional: you can import straight away.")+"</div></div><button class=\"btn ghost small\" data-a=\"togready\" aria-expanded=\"")+(!!ui.readyOpen)+'">'+(ui.readyOpen?_t("Hide the list"):_t("Review the list"))+'</button></div>';
     if(!ui.readyOpen){
+      h+=readySummaryHTML(ready);
+      if(ready.length<=6)h+='<ul class="list tight readyprev">'+ready.map(function(f){return '<li class="row between"><span class="t" style="min-width:0;overflow-wrap:anywhere">'+esc(f.path||f.name)+'</span><button class="btn small ghost" data-a="prev" data-id="'+f.id+'" aria-label="'+esc(_t("Preview")+' '+f.name)+'">'+_t("Preview")+'</button></li>';}).join('')+'</ul>';
       ready.forEach(function(f){var vh=verPendingHTML(f);if(vh)h+='<div class="stack" data-f="'+f.id+'"><div class="t" style="font-weight:600;overflow-wrap:anywhere">'+esc(f.path||f.name)+'</div>'+vh+'</div>';});
     }
     if(ui.readyOpen){
@@ -1510,12 +1625,14 @@ function vModule(r){
   var m=r.m,c=litCount(m);
   var h=("<button class=\"back\" data-a=\"go\" data-to=\"#/\">"+_t("← Campus")+"</button><header class=\"row\" style=\"gap:18px;align-items:flex-end\"><div style=\"width:72px;flex:none\">")+building(m)+'</div><div class="stack" style="gap:6px"><p class="eyebrow">'+esc(m.code)+'</p><h1 tabindex="-1" id="h1">'+esc(m.name)+'</h1><p class="lede">'+c+_t(" of ")+m.units+(_t(" lights on")+"</p></div></header>")
    +'<section class="card row between"><div class="grow"><h3>'+_t("Practise this house for the final")+'</h3><p class="foot" style="margin:0">'+_t("20 or 25 questions from all floors, with a review of what you missed. Kept apart from your floors.")+'</p></div><button class="btn" data-a="go" data-to="#/m/'+m.id+'/final">'+_t("Practise this house for the final")+'</button></section>'
+   +'<section class="stack">'+paceChip(modPace(m,semOf(m.id)))+weekStrip(m,semOf(m.id))+'</section>'
+   +moduleEditHTML(m)
    +'<div class="tabs" role="tablist"><button role="tab" aria-selected="'+(ui.tab==='units')+("\" data-a=\"tab\" data-v=\"units\">"+_t("Units")+"</button><button role=\"tab\" aria-selected=\"")+(ui.tab==='files')+("\" data-a=\"tab\" data-v=\"files\">"+_t("All files")+"</button></div>");
   if(ui.tab==='units'){
     h+='<ul class="list">';
     for(var u=1;u<=m.units;u++){
       var st=uStatus(m,u),n=mats(m,u).length;
-      h+='<li><button class="item '+st+'" data-a="go" data-to="#/m/'+m.id+'/'+u+'"><span class="floor" style="--h:'+m.h+'">'+u+'</span><div class="grow"><div class="t">'+esc(m.titles[u-1])+'</div><div class="s">'+(n?n+_pl(n,' file',' files'):_t("No files yet"))+(st==='lit'||st==='fading'?' · '+esc(guestName(m.id,u))+(st==='fading'?_t(" is packing"):_t(" lives here")):'')+(function(){var q=litInfo(m.id+':'+u);return q&&q.pinned?_t(" · pinned"):q&&q.until?' · '+cdSpan(q.until,true)+_t(" left"):'';})()+'</div></div>'+chip(st)+'</button></li>';
+      h+='<li><button class="item '+st+'" data-a="go" data-to="#/m/'+m.id+'/'+u+'"><span class="floor" style="--h:'+m.h+'">'+u+'</span><div class="grow"><div class="t">'+esc(m.titles[u-1])+'</div><div class="s">'+(n?n+_pl(n,' file',' files'):_t("No files yet"))+(st==='lit'||st==='fading'?' · '+esc(guestName(m.id,u))+(st==='fading'?((litInfo(m.id+':'+u)||{}).due?_t(" is waiting"):_t(" is packing")):_t(" lives here")):'')+(function(){var q=litInfo(m.id+':'+u);return q&&q.pinned?_t(" · pinned"):q&&q.until?' · '+cdSpan(q.until,true)+_t(" left"):'';})()+'</div></div>'+chip(st)+'</button></li>';
     }
     h+='</ul><label class="f" style="margin-top:12px">'+_t("This module is organised by")+'<select data-c="ulabel" data-m="'+m.id+'">'+[['',_t("Weeks")],['topic',_t("Topics")],['chapter',_t("Chapters")]].map(function(o){return '<option value="'+o[0]+'"'+((m.ul||'')===o[0]?' selected':'')+'>'+o[1]+'</option>';}).join('')+'</select></label><p class="foot" style="margin:4px 0 0">'+_t("If this course is not taught by weeks, choose Topics or Chapters. Floors are then called Topic 1, Topic 2… You can rename every floor, and a file with no week stays in Check this until you put it on a floor.")+'</p><div class="row" style="margin-top:12px"><button class="btn ghost small" data-a="addfloor" data-m="'+m.id+("\">"+_t("＋ Add a floor")+"</button>")+(m.units>1&&!mats(m,m.units).length&&!state.lit[m.id+':'+m.units]?'<button class="btn ghost small" data-a="rmfloor" data-m="'+m.id+("\">"+_t("Remove last floor (Week "))+m.units+')</button>':'')+'</div>';
   } else {
@@ -1537,10 +1654,12 @@ function matRow(m,u,x){
   var acts='';
   if(x.blob){
     acts='<div class="acts"><button class="btn small ghost" data-a="open" data-id="'+x.id+("\">"+_t("Open")+"</button>")+'<button class="btn small ghost" data-a="go" data-to="#/file/'+x.id+'">'+_t("Notes")+(SN.count(state.snotes,x.id)?' · '+SN.count(state.snotes,x.id):'')+'</button>'
+     +'<button class="btn small ghost" data-a="move" data-id="'+x.id+'" aria-expanded="'+(ui.moveId===x.id)+'">'+_t("Move")+'</button>'
      +(ui.confirm===x.id?'<button class="btn small danger" data-a="del2" data-id="'+x.id+("\">"+_t("Remove for good")+"</button><button class=\"btn small ghost\" data-a=\"del0\">"+_t("Cancel")+"</button>"):'<button class="btn small ghost" data-a="del1" data-id="'+x.id+("\">"+_t("Remove")+"</button>"))+'</div>';
   }
   if(ui.confirm===x.id&&acts&&SN.count(state.snotes,x.id)){var li=acts.lastIndexOf('</div>');acts=acts.slice(0,li)+'<span class="foot">'+_t("Its notes will be removed too.")+'</span>'+acts.slice(li);}
-  return '<div class="matrow"><input type="checkbox" data-c="seen" data-id="'+x.id+'" data-mod="'+m.id+'" data-u="'+u+'" '+(isSeen(x,m,u)?'checked':'')+(" aria-label=\""+_t("Reviewed: "))+esc(x.name)+'"><div class="grow"><div class="t">'+esc(x.name)+'</div><div class="s">'+x.type+(x.size?' · '+size(x.size):'')+(_t(" · tick when reviewed")+"</div>")+acts+'</div></div>';
+  var mv=ui.moveId===x.id&&x.blob&&fileById(x.id)?'<div data-f="'+x.id+'" class="stack"><div class="foot">'+_t("Now in: ")+destLabel(fileById(x.id))+'</div>'+destSelects(fileById(x.id))+'</div>':'';
+  return '<div class="matrow"><input type="checkbox" data-c="seen" data-id="'+x.id+'" data-mod="'+m.id+'" data-u="'+u+'" '+(isSeen(x,m,u)?'checked':'')+(" aria-label=\""+_t("Reviewed: "))+esc(x.name)+'"><div class="grow"><div class="t">'+esc(x.name)+'</div><div class="s">'+x.type+(x.size?' · '+size(x.size):'')+(_t(" · tick when reviewed")+"</div>")+acts+mv+'</div></div>';
 }
 
 function vUnit(r){
@@ -1554,8 +1673,10 @@ function vUnit(r){
   h+=snUnitHTML(m,u);
   h+=goalUnitHTML(m,u);
   h+=qUnitHTML(m,u);
+  h+=bankUnitHTML(m,u);
+  h+=remUnitHTML(m,u);
   h+=("<section class=\"stack\"><label class=\"f\" for=\"utitle\">"+_t("Unit name")+"<input type=\"text\" id=\"utitle\" data-k=\"")+k+'" value="'+esc(m.titles[u-1])+'" maxlength="80"></label>'
-   +("<label class=\"f\" for=\"note\">"+_t("Notes")+"<textarea id=\"note\" data-k=\"")+k+("\" placeholder=\""+_t("Terms you could not explain, questions for the lecturer…")+"\">")+esc(state.notes[k]||'')+("</textarea></label><p class=\"foot\">"+_t("Saved on this device while you type.")+"</p></section>");
+   +("<label class=\"f\" for=\"note\">"+_t("Your own summary and notes")+"<textarea id=\"note\" data-k=\"")+k+("\" placeholder=\""+_t("Terms you could not explain, questions for the lecturer…")+"\">")+esc(state.notes[k]||'')+("</textarea></label><p class=\"foot\">"+_t("Saved on this device while you type.")+"</p></section>");
   h+='<div class="row between">'+(u>1?'<button class="btn ghost small" data-a="go" data-to="#/m/'+m.id+'/'+(u-1)+("\">"+("← "+UL(m)))+(u-1)+'</button>':'<span></span>')+(u<m.units?'<button class="btn ghost small" data-a="go" data-to="#/m/'+m.id+'/'+(u+1)+("\">"+UL(m))+(u+1)+' →</button>':'')+'</div>';
   return h;
 }
@@ -1564,6 +1685,7 @@ function unitGuest(m,u,k,st){
   var li=litInfo(k),g=guestName(m.id,u),pin=!!(state.pin&&state.pin[k]),t='';
   if(li&&li.pinned) t=g+_t(" lives here rent-free. This light stays on.");
   else if(st==='lit') t=g+_t(" lives here and pays rent. The light stays on for \u0001.");
+  else if(li&&li.due) t=g+_t(" is waiting. This light is due for review. Pass the check to renew it and earn 5 coins. Nothing is lost if you wait.");
   else if(st==='fading') t=_t("The light is fading and ")+g+_t(" is packing. Pass the check within \u0001 to keep your guest and earn 5 coins.");
   else if(state.lvl[k]!==undefined) t=g+_t(" is away. Pass the check to bring them back and earn 5 coins.");
   var h='';
@@ -1640,8 +1762,8 @@ async function aiMore(items,bank){
   var all=[];
   items.forEach(function(it){QC.sectionChunks(it.text,5500,pageLabelOf(it.rec)).forEach(function(c){if(c.text.length>=300)all.push({rec:it.rec,c:c,h:hashStr(it.rec.id+':'+c.text.length+':'+c.text.slice(0,200))});});});
   if(!all.length)return -1;
-  var free=all.filter(function(x){return bank.used.indexOf(x.h)<0;}),pool=free.length?free:all,pick=pool[Math.floor(Math.random()*pool.length)];
-  var r=await api('POST','/api/quiz',{sections:[{title:pick.c.title||'',text:pick.c.text.replace(/\f/g,'\n\n'),ref:pick.c.ref||''}],n:QC.QUIZ_LEN});
+  var free=all.filter(function(x){return bank.used.indexOf(x.h)<0;}),pick=free.length?free[0]:all[Math.floor(Math.random()*all.length)];   /* items arrive ordered: slides and chosen files first */
+  var qp=state.qprefs,r=await api('POST','/api/quiz',{sections:[{title:pick.c.title||'',text:pick.c.text.replace(/\f/g,'\n\n'),ref:pick.c.ref||''}],n:QC.QUIZ_LEN,lang:qp.lang,level:qp.level});
   if(!r.ok){
     if(r.status===429)SYNC.aiMsg=_t("The daily AI limit is used up. Booklyn used the questions it could make on your device.");
     else if(r.status===503)SYNC.aiMsg=_t("The AI service is not set up yet. Booklyn used the questions it could make on your device.");
@@ -1652,7 +1774,7 @@ async function aiMore(items,bank){
   bank.used.push(pick.h);
   if(!r.questions||!r.questions.length){bank.aiReason=String(r.reason||'').slice(0,240);return 0;}
   bank.aiReason='';
-  var made=r.questions.map(function(q){return {id:'a'+hashStr(q.q),q:q.q,o:q.o,a:q.a,e:q.e,src:'ai',evidence:String(q.evidence||'').slice(0,240),title:String(q.title||'').slice(0,120),ref:String(q.ref||'').slice(0,40)};});
+  var made=r.questions.map(function(q){return {id:'a'+hashStr(q.q),q:q.q,o:q.o,a:q.a,e:q.e,src:'ai',lang:qp.lang,level:qp.level,evidence:String(q.evidence||'').slice(0,240),title:String(q.title||'').slice(0,120),ref:String(q.ref||'').slice(0,40)};});
   return QC.addQuestions(bank,made,QC.fileKey(pick.rec),pick.rec.name);
 }
 /* Result: {quiz:[5 questions], notes:[]} or {fail:'nofiles'|'notext'|'timeout'|'few'|'error', have:n, reason, aiOn} */
@@ -1665,28 +1787,109 @@ async function loadBank(m,u){
   var items=recs.map(function(r,i){return {rec:r,text:texts[i]||''};}).filter(function(x){return x.text.length>=150;});
   if(!items.length)return {fail:'notext'};
   var bank=bankGet(k);QC.syncBank(bank,items.map(function(x){return x.rec;}));
+  var wl=qLangKey();if((bank.qlang||'auto')!==wl){bank.q=bank.q.filter(function(q){return q.src!=='def';});bank.done={};bank.qlang=wl;}   /* a new question language: the on-device questions are made again, the history stays */
   /* On-device questions only come from clear definitions in the files; random-word blanks are no longer made. */
   items.forEach(function(it){
     var fk=QC.fileKey(it.rec);if(bank.done[fk])return;
-    QC.addQuestions(bank,QC.definitionQuestions(it.text,40,{pageLabel:pageLabelOf(it.rec)}),fk,it.rec.name);
+    QC.addQuestions(bank,QC.definitionQuestions(it.text,40,{pageLabel:pageLabelOf(it.rec),lang:qLangOpt()}),fk,it.rec.name);
     bank.done[fk]=true;
   });
   return {k:k,recs:recs,items:items,bank:bank};
 }
+function qLangKey(){var l=state.qprefs.lang;return l==='auto'?'auto':l==='de'?'de':'en';}
+function qLangOpt(){var k=qLangKey();return k==='auto'?undefined:k;}
+function quizSize(){return state.qprefs.len===10?10:QC.QUIZ_LEN;}
 async function prepareQuiz(m,u){
   var lb=await loadBank(m,u);if(lb.fail)return lb;
-  var k=lb.k,recs=lb.recs,items=lb.items,bank=lb.bank;
+  var k=lb.k,recs=lb.recs,items=lb.items,bank=lb.bank,qp=state.qprefs,N=quizSize();
   SYNC.aiMsg='';
   var aiOn=!!(state.aiOpt&&SYNC.me&&navigator.onLine!==false);
-  function freshAi(){return bank.q.filter(function(q){return q.src==='ai'&&!q.bad&&!(bank.stats[q.id]&&bank.stats[q.id].asked);}).length;}
-  if(aiOn){for(var t=0;t<2&&freshAi()<QC.QUIZ_LEN+1;t++){var got=-1;try{got=await aiMore(items,bank);}catch(e){got=-1;}if(got<0)break;}}
-  var valid=bank.q.filter(QC.validQuestion).length,quiz=QC.selectQuiz(bank,QC.QUIZ_LEN,Date.now()&0xffff);
+  /* the student's choice of material: files switched off are left out, "first" and slides come first */
+  var offKeys={},rankOf={};
+  recs.forEach(function(r){var fk=QC.fileKey(r);if(qp.src[r.id]==='off')offKeys[fk]=1;rankOf[fk]=qp.src[r.id]==='first'?-1:PL.kindRank(r.name);});
+  var aiItems=PL.orderSources(items,qp.src);
+  function usable(q){if(offKeys[q.fk])return false;if(qp.lang!=='auto'&&q.src==='ai'&&(q.lang||'auto')!==qp.lang)return false;return true;}
+  function view(){return Object.assign({},bank,{q:bank.q.filter(usable)});}
+  function freshAi(){return bank.q.filter(function(q){return usable(q)&&q.src==='ai'&&!q.bad&&!(bank.stats[q.id]&&bank.stats[q.id].asked);}).length;}
+  if(aiOn&&aiItems.length){for(var t=0;t<(N>QC.QUIZ_LEN?3:2)&&freshAi()<N+1;t++){var got=-1;try{got=await aiMore(aiItems,bank);}catch(e){got=-1;}if(got<0)break;}}
+  var v=view(),valid=v.q.filter(QC.validQuestion).length,seed=Date.now()&0xffff;
+  var sopt={level:qp.level,rank:function(q){return rankOf[q.fk]!==undefined?rankOf[q.fk]:3;}};
+  var quiz=QC.selectQuiz(v,N,seed,sopt),notes=[];
+  if(!quiz&&N>QC.QUIZ_LEN){quiz=QC.selectQuiz(v,QC.QUIZ_LEN,seed,sopt);if(quiz)notes.push(_t("Only ")+valid+_pl(valid,' good question was',' good questions were')+_t(" available, so this check has ")+QC.QUIZ_LEN+_t(" questions."));}
   if(!quiz){bankPut(k,bank);return {fail:'few',have:valid,reason:bank.aiReason,aiOn:aiOn};}
   QC.markAsked(bank,quiz.map(function(q){return q.id;}));
   bankPut(k,bank);
-  var notes=recs.filter(function(r){return r.textCut;}).map(function(r){return _t("Only the first part of “")+r.name+_t("” was read (it is very long).");});
-  return {quiz:quiz.map(function(q){q.k=k;return q;}),notes:notes};
+  notes=notes.concat(recs.filter(function(r){return r.textCut;}).map(function(r){return _t("Only the first part of “")+r.name+_t("” was read (it is very long).");}));
+  return {quiz:quiz.map(function(q){q.k=k;return q;}),notes:notes,ctx:{off:offKeys,rank:rankOf}};
 }
+/* ----- quiz choices: language, difficulty, length and which material to ask about ----- */
+function quizPrefsHTML(m,u,compact){
+  var qp=state.qprefs,recs=(m&&u)?FILES.filter(function(f){return f.status==='imported'&&f.mod===m.id&&f.unit===u;}):[];
+  function sel(c,val,opts){return '<select data-c="'+c+'">'+opts.map(function(o){return '<option value="'+o[0]+'"'+(String(val)===String(o[0])?' selected':'')+'>'+o[1]+'</option>';}).join('')+'</select>';}
+  var h='<details class="qprefs"'+(ui.qpOpen?' open':'')+'><summary>'+_t("Quiz settings")+' <span class="foot">· '+esc(qprefsLine())+'</span></summary><div class="stack" style="margin-top:10px">'
+   +'<div class="grid2"><label class="f">'+_t("Question language")+sel('qpl',qp.lang,[['auto',_t("Same as the material")],['en','English'],['de','Deutsch'],['es','Español'],['fr','Français']])+'</label>'
+   +'<label class="f">'+_t("Difficulty")+sel('qpv',qp.level,[['easy',_t("Easier: recognise the idea")],['mixed',_t("Mixed")],['hard',_t("Harder: apply and reason")]])+'</label></div>'
+   +'<label class="f">'+_t("Length of the check")+sel('qpn',qp.len,[[5,_t("5 questions (4 right to pass)")],[10,_t("10 questions (8 right to pass)")]])+'</label>'
+   +'<p class="foot" style="margin:0">'+_t("The language changes how questions are worded. With AI questions on, the whole question follows it, even for German or English slides.")+'</p>';
+  if(!compact&&recs.length){
+    h+='<div class="stack"><h4 style="margin:0">'+_t("Material for the questions")+'</h4><p class="foot" style="margin:0">'+_t("Slides come first by default. Short slides give better questions than a long script.")+'</p><ul class="list">'
+     +recs.map(function(r){var p=qp.src[r.id]||'';return '<li><div class="item srcrow"><div class="grow" style="min-width:0"><div class="t" style="overflow-wrap:anywhere">'+esc(r.name)+'</div><div class="s">'+({slides:_t("Slides"),pdf:'PDF',text:_t("Text"),other:_t("Other")}[PL.kindName(r.name)])+'</div></div>'
+       +'<label class="sr" for="qps-'+r.id+'">'+esc(_t("Use for questions: ")+r.name)+'</label><select id="qps-'+r.id+'" data-c="qps" data-id="'+r.id+'">'+[['',_t("Automatic")],['first',_t("Ask about this first")],['off',_t("Do not use")]].map(function(o){return '<option value="'+o[0]+'"'+(p===o[0]?' selected':'')+'>'+o[1]+'</option>';}).join('')+'</select></div></li>';}).join('')+'</ul></div>';
+  }
+  return h+'</div></details>';
+}
+function qprefsLine(){
+  var qp=state.qprefs;
+  return ({auto:_t("same language"),en:'English',de:'Deutsch',es:'Español',fr:'Français'}[qp.lang])+' · '+({easy:_t("easier"),mixed:_t("mixed"),hard:_t("harder")}[qp.level])+' · '+qp.len;
+}
+/* flag a question as irrelevant or unsuitable and get another one right away */
+function replaceQuestion(why){
+  var q=study&&study.quiz&&study.quiz[study.q];if(!q||!q.k)return false;
+  var b=bankGet(q.k);b.q.forEach(function(x){if(x.id===q.id){x.bad=true;x.badWhy=why||'offtopic';}});
+  var c=study.ctx||{off:{},rank:{}},qp=state.qprefs,inQ={};study.quiz.forEach(function(x){inQ[x.id]=1;});
+  var v=Object.assign({},b,{q:b.q.filter(function(x){return !inQ[x.id]&&!(c.off&&c.off[x.fk])&&(qp.lang==='auto'||x.src!=='ai'||(x.lang||'auto')===qp.lang);})});
+  var rep=QC.selectQuiz(v,1,Date.now()&0xffff,{level:qp.level,partial:true,rank:function(x){return c.rank&&c.rank[x.fk]!==undefined?c.rank[x.fk]:3;}});
+  var ok=!!(rep&&rep.length);
+  if(ok){QC.markAsked(b,[rep[0].id]);rep[0].k=q.k;study.quiz[study.q]=rep[0];}
+  bankPut(q.k,b);
+  return ok;
+}
+function sourceFileOf(q){return q&&q.fk?FILES.filter(function(f){return f.status==='imported'&&QC.fileKey(f)===q.fk;})[0]:null;}
+/* where a question came from: file, slide or page, with a button that opens it there */
+function sourceHTML(q){
+  var line=QC.sourceLine(q);if(!line)return '';
+  var f=sourceFileOf(q),page=q.page||0;
+  return '<p class="foot">'+_t("Source: ")+esc(line)+(f?' <button class="btn ghost small" data-a="open" data-id="'+f.id+'" data-page="'+page+'">'+(SN.kindOf(f.name)==='slide'&&page?_t("Open the file"):page?_t("Open at this page"):_t("Open the file"))+'</button>':'')+'</p>';
+}
+/* review and correct what was made for a floor */
+function bankUnitHTML(m,u){
+  var k=m.id+':'+u,b=bankGet(k),list=b.q.filter(function(q){return !q.bad&&QC.validQuestion(q);}),hid=b.q.filter(function(q){return q.bad;}).length;
+  if(!list.length&&!hid)return '';
+  var L=['A','B','C','D','E'];
+  var h='<details class="stack"'+(ui.qbOpen===k?' open':'')+'><summary><h3 style="display:inline">'+_t("Questions for this floor")+' · '+list.length+'</h3></summary><p class="foot">'+_t("These are the questions the quiz draws from. Fix a wrong answer, rewrite an unclear question, or hide one you do not want.")+'</p><ul class="list">';
+  list.slice(0,60).forEach(function(q){
+    if(ui.qbEdit===q.id){
+      h+='<li><form class="card stack" data-form="qbsave" data-k="'+k+'" data-id="'+esc(q.id)+'"><label class="f">'+_t("Question")+'<textarea name="q" rows="2" maxlength="320">'+esc(q.q)+'</textarea></label>'
+       +q.o.map(function(o,i){return '<label class="f"><span>'+L[i]+'</span><input type="text" name="o'+i+'" value="'+esc(o)+'" maxlength="220"></label>';}).join('')
+       +'<label class="f">'+_t("Right answer")+'<select name="a">'+q.o.map(function(_,i){return '<option value="'+i+'"'+(i===q.a?' selected':'')+'>'+L[i]+'</option>';}).join('')+'</select></label>'
+       +'<label class="f">'+_t("Explanation")+'<textarea name="e" rows="2" maxlength="500">'+esc(q.e)+'</textarea></label>'
+       +'<div class="row"><button class="btn small" type="submit">'+_t("Save question")+'</button><button class="btn small ghost" type="button" data-a="qbcancel">'+_t("Cancel")+'</button></div></form></li>';
+    } else {
+      h+='<li><div class="item"><div class="grow" style="min-width:0"><div class="t" style="overflow-wrap:anywhere">'+esc(q.q)+'</div><div class="s">'+_t("Right answer: ")+esc(q.o[q.a])+(q.edited?' · '+_t("edited by you"):'')+(q.file?' · '+esc(q.file):'')+'</div></div>'
+       +'<div class="row tight"><button class="btn small ghost" data-a="qbedit" data-id="'+esc(q.id)+'" data-k="'+k+'">'+_t("Edit")+'</button><button class="btn small ghost" data-a="qbhide" data-id="'+esc(q.id)+'" data-k="'+k+'">'+_t("Hide")+'</button></div></div></li>';
+    }
+  });
+  h+='</ul>'+(list.length>60?'<p class="foot">'+_t("Showing the first 60.")+'</p>':'')+(hid?'<div class="row"><button class="btn small ghost" data-a="qbshow" data-k="'+k+'">'+_t("Bring back ")+hid+_pl(hid,' hidden question',' hidden questions')+'</button></div>':'')+'</details>';
+  return h;
+}
+function qbSave(form){
+  var k=form.dataset.k,id=form.dataset.id,fd=new FormData(form),b=bankGet(k),q=b.q.filter(function(x){return x.id===id;})[0];if(!q)return;
+  var nq={q:String(fd.get('q')||'').replace(/\s+/g,' ').trim(),o:[0,1,2,3,4].slice(0,q.o.length).map(function(i){return String(fd.get('o'+i)||'').trim();}),a:+fd.get('a'),e:String(fd.get('e')||'').trim()};
+  var tmp=Object.assign({},q,nq);
+  if(!nq.q||!QC.validQuestion(tmp)){toast(_t("Every option needs different text, and the question cannot be empty."));return;}
+  q.q=nq.q;q.o=nq.o;q.a=nq.a;q.e=nq.e;q.edited=true;bankPut(k,b);ui.qbEdit='';ui.qbOpen=k;render();toast(_t("Question saved."));
+}
+
 function newStudy(k){return {k:k,step:'focus',remaining:1500,end:null,running:false,q:0,score:0,picked:null,checks:[false,false,false],passed:false,answers:[],refunded:false,fail:null,have:0,notes:[],quiz:null,reason:'',aiOn:false};}
 function goCheck(){
   var mm=M(study.k.split(':')[0]),uu=+study.k.split(':')[1];
@@ -1694,7 +1897,7 @@ function goCheck(){
   var key=study.k;study.step='prep';render(true);
   prepareQuiz(mm,uu).catch(function(){return {fail:'error'};}).then(function(res){
     if(!study||study.k!==key)return;
-    study.quiz=res.quiz||null;study.fail=res.fail||null;study.have=res.have||0;study.notes=res.notes||[];study.reason=res.reason||'';study.aiOn=!!res.aiOn;
+    study.quiz=res.quiz||null;study.fail=res.fail||null;study.have=res.have||0;study.notes=res.notes||[];study.ctx=res.ctx||null;study.reason=res.reason||'';study.aiOn=!!res.aiOn;
     study.q=0;study.score=0;study.picked=null;study.answers=[];study.refunded=false;study.step='check';render(true);
   });
 }
@@ -1730,17 +1933,20 @@ function vStudy(r){
     h+=("<section class=\"card stack\"><p class=\"eyebrow\">"+_t("1 · Focus")+"</p><div class=\"timer\" id=\"tm\">")+mmss(study.remaining)+'</div><div class="bar"><i id="tb" style="width:'+Math.round((1500-study.remaining)/15)+'%"></i></div>'
      +'<div class="row" style="justify-content:center"><button class="btn" data-a="timer" id="tbtn">'+(study.running?_t("Pause"):(study.remaining<1500?_t("Resume"):_t("Start 25 minutes")))+("</button><button class=\"btn ghost\" data-a=\"treset\">"+_t("Reset")+"</button></div>")
      +'<p class="foot" style="text-align:center">'+mats(m,u).map(function(x){return esc(x.name);}).join(' · ')+'</p></section>'
+     +quizPrefsHTML(m,u)
+     +quickNoteHTML(m,u)
      +("<div class=\"row between\"><span class=\"foot\">"+_t("Already studied this unit?")+"</span><button class=\"btn ghost\" data-a=\"tocheck\">"+_t("Skip to the check")+"</button></div>");
   } else if(study.step==='prep'){
     h+=("<section class=\"card stack\" style=\"text-align:center\"><p class=\"eyebrow\">"+_t("2 · Check")+"</p><h2>"+_t("Preparing your questions…")+"</h2><p class=\"lede\">"+_t("Booklyn is reading your files for this unit. This can take a few seconds the first time"))+(state.aiOpt&&SYNC.me?_t(", and up to a minute when the AI writes and checks new questions"):'')+'.</p></section>';
   } else if(study.step==='check'&&quiz){
     var q=quiz[study.q],L=['A','B','C','D','E'],srcLine=QC.sourceLine(q);
     h+=("<section class=\"card stack\"><p class=\"eyebrow\">"+_t("2 · Quiz · Question "))+(study.q+1)+_t(" of ")+N+'</p><div class="bar" aria-hidden="true"><i style="width:'+Math.round(study.q/N*100)+'%"></i></div>'
-     +("<p class=\"foot\">"+_t("Get "))+QC.PASS_MIN+_t(" of ")+QC.QUIZ_LEN+_t(" right (")+QC.PASS_PCT+_t(" %) to turn the light on. Right so far: ")+study.score+'.</p>'
+     +("<p class=\"foot\">"+_t("Get "))+QC.passMin(N)+_t(" of ")+N+_t(" right (")+QC.PASS_PCT+_t(" %) to turn the light on. Right so far: ")+study.score+'.</p>'
      +'<h2>'+esc(q.q)+'</h2><div class="stack">'
      +q.o.map(function(o,i){var cls=study.picked===null?'':(i===q.a?' right':(i===study.picked?' wrong':''));return '<button class="opt'+cls+'" data-a="pick" data-i="'+i+'" '+(study.picked!==null?'disabled':'')+'><span class="k">'+L[i]+'</span><span>'+esc(o)+'</span></button>';}).join('')+'</div>'
      +(study.picked!==null?'<div class="notice" role="status"><strong>'+(study.picked===q.a?_t("Correct. "):_t("Not quite. "))+'</strong>'+esc(q.e)+(q.src==='ai'&&q.evidence?("<br><span class=\"foot\">"+_t("From your material: “"))+esc(q.evidence)+'”</span>':'')+'</div><div class="row"><button class="btn" data-a="nextq">'+(study.q<N-1?_t("Next question"):_t("See result"))+'</button>'+(q.k?("<span class=\"foot\">"+_t("Report:")+"</span><button class=\"btn ghost small\" data-a=\"badq\" data-why=\"unclear\">"+_t("Unclear")+"</button><button class=\"btn ghost small\" data-a=\"badq\" data-why=\"wrong\">"+_t("Wrong answer")+"</button><button class=\"btn ghost small\" data-a=\"badq\" data-why=\"offtopic\">"+_t("Not relevant")+"</button>"):'')+'</div>':'')
-     +(srcLine?("<p class=\"foot\">"+_t("Source: "))+esc(srcLine)+'</p>':'')
+     +(study.picked===null&&q.k?'<div class="row"><button class="btn ghost small" data-a="swapq">'+_t("Not relevant? Replace this question")+'</button></div>':'')
+     +sourceHTML(q)
      +(q.k?'<p class="foot">'+(q.src==='ai'?_t("Written by an AI from your files, then checked by rules and a second review. It can still be wrong: check it against the material."):_t("Made on your device from a definition in your files."))+'</p>':'')+(SYNC.aiMsg&&study.q===0?'<p class="foot">'+esc(SYNC.aiMsg)+'</p>':'')
      +(study.notes.length&&study.q===0?'<p class="foot">'+esc(study.notes.join(' '))+'</p>':'')+'</section>';
   } else if(study.step==='check'){
@@ -1753,7 +1959,7 @@ function vStudy(r){
     var viaQuiz=!!quiz;
     h+=study.passed
      ?'<section class="card stack" style="text-align:center"><div class="big">'+building(m,u)+("</div><h2>"+_t("The light is on")+"</h2><p class=\"lede\" style=\"margin:0 auto\">")+(viaQuiz?_t("Quiz passed: ")+study.score+_t(" of ")+N+_t(" correct (")+QC.PASS_PCT+_t(" % needed). "):_t("Reviewed by self-check, not by a quiz. "))+litCount(m)+_t(" of ")+m.units+_t(" floors in ")+esc(m.code)+(_t(" have their lights on.")+"</p>")+rewardHTML()+(viaQuiz?missedHTML():'')+'<div class="row" style="justify-content:center"><button class="btn" data-a="go" data-to="#/m/'+m.id+("\">"+_t("Back to "))+esc(m.code)+("</button><button class=\"btn ghost\" data-a=\"go\" data-to=\"#/\">"+_t("Campus")+"</button></div></section>")
-     :'<section class="card stack"><h2>'+study.score+_t(" of ")+(N||QC.QUIZ_LEN)+(_t(". One more pass.")+"</h2><p class=\"lede\">"+_t("You need "))+QC.PASS_MIN+_t(" of ")+QC.QUIZ_LEN+_t(" correct (")+QC.PASS_PCT+(_t(" %) to turn the light on. Re-read the material, then try again.")+"</p>")+missedHTML()+("<div class=\"row\"><button class=\"btn\" data-a=\"retry\">"+_t("Try again")+"</button><button class=\"btn ghost\" data-a=\"go\" data-to=\"#/m/")+m.id+'/'+u+("\">"+_t("Back to material")+"</button></div></section>");
+     :'<section class="card stack"><h2>'+study.score+_t(" of ")+(N||QC.QUIZ_LEN)+(_t(". One more pass.")+"</h2><p class=\"lede\">"+_t("You need "))+QC.passMin(N||QC.QUIZ_LEN)+_t(" of ")+(N||QC.QUIZ_LEN)+_t(" correct (")+QC.PASS_PCT+(_t(" %) to turn the light on. Re-read the material, then try again.")+"</p>")+missedHTML()+("<div class=\"row\"><button class=\"btn\" data-a=\"retry\">"+_t("Try again")+"</button><button class=\"btn ghost\" data-a=\"go\" data-to=\"#/m/")+m.id+'/'+u+("\">"+_t("Back to material")+"</button></div></section>");
   }
   return h;
 }
@@ -1990,20 +2196,237 @@ function vDeadlines(){
   return h;
 }
 
-function vSetup(){
-  if(!ui.setup) ui.setup={name:state.name||'',sname:_t("Semester ")+(state.sems.length+1),start:'2026-09-14',mods:[{code:'',name:'',units:14,kw:''}]};
-  var S=ui.setup;
-  var h=("<header class=\"stack\"><p class=\"eyebrow\">"+_t("New semester")+"</p><h1 tabindex=\"-1\" id=\"h1\">"+_t("Build your district")+"</h1><p class=\"lede\">"+_t("A building for each module, a floor for each teaching unit. Most semesters have 14 weeks. Not sure how many units a module has? Keep 14. A new floor appears when you import a file with a higher week number, and you can add or remove floors at any time.")+"</p></header>");
+/* ================= setup: one module or a whole semester, with the least typing possible ================= */
+function setupDefaults(mode){
+  var sm=curSem();
+  return {mode:mode==='module'&&sm?'module':'semester',name:state.name||'',sname:_t("Semester ")+(state.sems.length+1),week:1,start:'',mods:[{code:'',name:'',units:14,kw:'',ul:''}]};
+}
+function setupStart(S){
+  if(/^\d{4}-\d{2}-\d{2}$/.test(S.start||''))return S.start;
+  return PL.weekStart(parseInt(S.week,10)||1,new Date());
+}
+function vSetup(r){
+  var want=(r&&r.mode)||'';
+  if(!ui.setup||(want&&ui.setup.mode!==want&&!ui.setup.touched))ui.setup=setupDefaults(want);
+  var S=ui.setup,sm=curSem(),one=S.mode==='module'&&!!sm;
+  var h="<header class=\"stack\"><p class=\"eyebrow\">"+(one?_t("New module"):_t("New semester"))+"</p><h1 tabindex=\"-1\" id=\"h1\">"+(one?_t("Add a module"):_t("Build your district"))+"</h1><p class=\"lede\">"+(one?_t("The new building appears in ")+esc(sm.name)+_t(". Only the name is needed. You can change everything later.")
+    :_t("A building for each module, a floor for each week. Start with just the names. Everything else is optional and can be changed later."))+"</p></header>";
+  if(sm){
+    h+='<div class="tabs" role="radiogroup" aria-label="'+esc(_t("What do you want to set up?"))+'">'
+      +'<button role="radio" aria-checked="'+(one)+'" aria-selected="'+(one)+'" data-a="setupmode" data-v="module">'+_t("Just one module")+'</button>'
+      +'<button role="radio" aria-checked="'+(!one)+'" aria-selected="'+(!one)+'" data-a="setupmode" data-v="semester">'+_t("A whole new semester")+'</button></div>'
+      +'<p class="foot" style="margin:0">'+(one?_t("The module is added to your current semester."):_t("A new semester gets its own district. Add as many modules as you like."))+'</p>';
+  } else h+='<p class="foot" style="margin:0">'+_t("You can start with a single module and add the others whenever you like.")+'</p>';
   h+='<div id="setupcity">'+setupCityHTML()+'</div>';
-  h+=("<section class=\"card stack\"><label class=\"f\">"+_t("Your name (optional)")+"<input type=\"text\" data-sb=\"name\" value=\"")+esc(S.name)+("\" maxlength=\"30\"></label><div class=\"grid2\"><label class=\"f\">"+_t("Semester name")+"<input type=\"text\" data-sb=\"sname\" value=\"")+esc(S.sname)+("\" maxlength=\"40\"></label><label class=\"f\">"+_t("First teaching week starts")+"<input type=\"date\" data-sb=\"start\" value=\"")+esc(S.start)+'"></label></div></section>';
-  h+=("<section class=\"stack\"><h2>"+_t("Modules")+"</h2>")+S.mods.map(function(m,i){
-    return ("<div class=\"modrow\"><div class=\"g\"><label class=\"f\">"+_t("Code")+"<input type=\"text\" data-sb=\"mods.")+i+'.code" value="'+esc(m.code)+("\" maxlength=\"8\" placeholder=\"CNB\"></label><label class=\"f\">"+_t("Name")+"<input type=\"text\" data-sb=\"mods.")+i+'.name" value="'+esc(m.name)+("\" maxlength=\"60\" placeholder=\"Computer Networks Basics\"></label><label class=\"f\">"+_t("Units (not sure? keep 14)")+"<input type=\"number\" min=\"1\" max=\"30\" data-sb=\"mods.")+i+'.units" value="'+esc(m.units)+'"></label></div>'
-     +("<label class=\"f\">"+_t("Words that help sort files (optional, comma separated)")+"<input type=\"text\" data-sb=\"mods.")+i+'.kw" value="'+esc(m.kw)+("\" placeholder=\""+_t("router, ipv4, subnet")+"\"></label>")
-     +'<label class="f">'+_t("This module is organised by")+'<select data-sb="mods.'+i+'.ul">'+[['',_t("Weeks")],['topic',_t("Topics")],['chapter',_t("Chapters")]].map(function(o){return '<option value="'+o[0]+'"'+((m.ul||'')===o[0]?' selected':'')+'>'+o[1]+'</option>';}).join('')+'</select></label>'
-     +(S.mods.length>1?'<div><button class="btn small ghost" data-a="rmmod" data-i="'+i+("\">"+_t("Remove module")+"</button></div>"):'')+'</div>';}).join('')
-   +("<div class=\"row\"><button class=\"btn ghost\" data-a=\"addmod\">"+_t("＋ Add a module")+"</button></div></section>");
-  h+=("<div class=\"row\"><button class=\"btn\" data-a=\"buildsem\">"+_t("Build my district")+"</button>")+(state.sems.length?("<button class=\"btn ghost\" data-a=\"go\" data-to=\"#/\">"+_t("Cancel")+"</button>"):'')+'</div>';
+  if(!one){
+    h+="<section class=\"card stack\"><label class=\"f\">"+_t("Your name (optional)")+"<input type=\"text\" data-sb=\"name\" value=\""+esc(S.name)+"\" maxlength=\"30\"></label>"
+     +"<label class=\"f\">"+_t("Semester name")+"<input type=\"text\" data-sb=\"sname\" value=\""+esc(S.sname)+"\" maxlength=\"40\" placeholder=\""+esc(_t("Autumn 2026"))+"\"><span class=\"hint\">"+_t("Only for you, for example “Autumn 2026”.")+"</span></label>"
+     +"<label class=\"f\">"+_t("Which week are you in right now?")+"<input type=\"number\" min=\"1\" max=\"30\" data-sb=\"week\" value=\""+esc(S.week)+"\"><span class=\"hint\">"+_t("Not at the start of the semester? Enter the current week. The earlier weeks stay empty and are never marked as late.")+"</span></label>"
+     +"<details><summary>"+_t("Exact start date (optional)")+"</summary><label class=\"f\">"+_t("First teaching week starts")+"<input type=\"date\" data-sb=\"start\" value=\""+esc(S.start)+"\"><span class=\"hint\">"+_t("Leave empty to use the week above.")+"</span></label></details></section>";
+  }
+  h+="<section class=\"stack\"><h2>"+(one?_t("The module"):_t("Modules"))+"</h2>"+S.mods.map(function(m,i){
+    return "<div class=\"modrow\"><div class=\"stack\"><label class=\"f\">"+_t("Module name")+"<input type=\"text\" data-sb=\"mods."+i+".name\" value=\""+esc(m.name)+"\" maxlength=\"60\" placeholder=\"Computer Networks Basics\" autocomplete=\"off\"><span class=\"hint\">"+_t("The name you use for the course. Example: Computer Networks Basics.")+"</span></label>"
+     +"<details><summary>"+_t("More options (all optional)")+"</summary><div class=\"stack\" style=\"margin-top:10px\">"
+     +"<label class=\"f\">"+_t("Short code")+"<input type=\"text\" data-sb=\"mods."+i+".code\" value=\""+esc(m.code)+"\" maxlength=\"8\" placeholder=\""+esc(PL.autoCode(m.name||'Computer Networks Basics',modCodes(i)))+"\"><span class=\"hint\">"+_t("The label on the building. If you leave it empty, Booklyn makes one from the name.")+"</span></label>"
+     +"<label class=\"f\">"+_t("How many floors?")+"<input type=\"number\" min=\"1\" max=\"30\" data-sb=\"mods."+i+".units\" value=\""+esc(m.units)+"\"><span class=\"hint\">"+_t("One per week of teaching. Not sure? Keep 14. You can add or remove floors at any time.")+"</span></label>"
+     +"<label class=\"f\">"+_t("This module is organised by")+"<select data-sb=\"mods."+i+".ul\">"+[['',_t("Weeks")],['topic',_t("Topics")],['chapter',_t("Chapters")]].map(function(o){return '<option value="'+o[0]+'"'+((m.ul||'')===o[0]?' selected':'')+'>'+o[1]+'</option>';}).join('')+"</select></label>"
+     +"<label class=\"f\">"+_t("Words that help sort files")+"<input type=\"text\" data-sb=\"mods."+i+".kw\" value=\""+esc(m.kw)+"\" placeholder=\""+esc(_t("router, ipv4, subnet"))+"\"><span class=\"hint\">"+_t("Booklyn uses them to guess which module a file belongs to. You can skip this: you can always choose the module yourself when you import.")+"</span></label>"
+     +"</div></details>"
+     +(S.mods.length>1?"<div><button class=\"btn small ghost\" data-a=\"rmmod\" data-i=\""+i+"\">"+_t("Remove module")+"</button></div>":'')+"</div></div>";}).join('')
+   +(one?'':"<div class=\"row\"><button class=\"btn ghost\" data-a=\"addmod\">"+_t("＋ Add a module")+"</button></div>")+"</section>";
+  h+="<div class=\"row\"><button class=\"btn\" data-a=\"buildsem\">"+(one?_t("Add this module"):_t("Build my district"))+"</button>"+(state.sems.length?"<button class=\"btn ghost\" data-a=\"go\" data-to=\"#/\">"+_t("Cancel")+"</button>":'')+'</div>';
   return h;
+}
+function modCodes(skip){
+  var out=[],sm=curSem();
+  if(ui.setup&&ui.setup.mode==='module'&&sm)sm.modules.forEach(function(m){out.push(m.code);});
+  if(ui.setup)ui.setup.mods.forEach(function(m,i){if(i!==skip&&String(m.code).trim())out.push(String(m.code).trim());});
+  return out;
+}
+function setupBuild(){
+  var S=ui.setup,one=S.mode==='module'&&!!curSem();
+  var mods=S.mods.filter(function(m){return String(m.name).trim();});
+  if(!mods.length){toast(_t("Enter a name for the module first."));return;}
+  var sem=one?curSem():{id:uid(),name:String(S.sname).trim()||_t("Semester"),start:setupStart(S),demo:false,finished:false,modules:[]};
+  var base=one?sem.modules.length:0,taken=sem.modules.map(function(m){return m.code;}),firstNew=null;
+  mods.forEach(function(m,i){
+    var typed=String(m.code).trim().toUpperCase().slice(0,8),code=typed||PL.autoCode(String(m.name).trim(),taken);
+    taken.push(code);
+    var n=clamp(parseInt(m.units,10)||14,1,MAXU),t=[];
+    var ulk=m.ul==="topic"||m.ul==="chapter"?m.ul:"";for(var u=1;u<=n;u++)t.push(UL({ul:ulk})+u);
+    var nm={id:uid(),ul:ulk||undefined,code:code,name:String(m.name).trim(),h:HUES[(state.sems.length*3+base+i)%HUES.length],units:n,kw:String(m.kw).trim()||ALIASES[code]||'',titles:t,base:{}};
+    sem.modules.push(nm);if(!firstNew)firstNew=nm;
+  });
+  if(!one){if(S.name)state.name=S.name;state.sems.push(sem);state.activeSem=sem.id;}
+  ui.setup=null;ui.cityBuild=true;ui.cityAuto=true;ui.cityT={x:0,y:0,k:1};save();go('#/');
+  toast(one?_t("The module is ready. Tap its building to add files."):_t("Your district is ready. Tap a building to add its first files."));
+}
+
+/* ================= progress by module and week ================= */
+function modPace(m,sem){
+  var wk=sem?weekNo(sem):1,due=0,litDue=0,tot=0,litTot=0;
+  for(var u=1;u<=m.units;u++){
+    var has=mats(m,u).length>0,on=isOn(uStatus(m,u));
+    if(has){tot++;if(on)litTot++;if(u<=wk){due++;if(on)litDue++;}}
+  }
+  return PL.pace(due,litDue,tot,litTot);
+}
+function paceChip(p){
+  if(p.state==='behind')return '<span class="chip warn">'+p.gap+_pl(p.gap,' floor to catch up',' floors to catch up')+'</span>';
+  if(p.state==='track')return '<span class="chip ok">'+_t("On track")+'</span>';
+  if(p.state==='done')return '<span class="chip ok">'+_t("All lit")+'</span>';
+  if(p.state==='early')return '<span class="chip">'+_t("Not due yet")+'</span>';
+  return '<span class="chip">'+_t("No files yet")+'</span>';
+}
+/* one small box per floor: lit, due and still dark, waiting, or no files; the box of the current week has a ring */
+function weekStrip(m,sem){
+  var wk=sem?weekNo(sem):1;
+  return '<div class="wstrip" role="list" aria-label="'+esc(m.code+': '+_t("progress by floor"))+'">'+Array.apply(null,{length:m.units}).map(function(_,i){
+    var u=i+1,has=mats(m,u).length>0,on=isOn(uStatus(m,u)),cls=on?'on':has?(u<=wk?'late':'todo'):'none',lab={on:_t("lit"),late:_t("due, not lit yet"),todo:_t("has files, not due yet"),none:_t("no files")}[cls];
+    return '<button class="wb '+cls+(u===wk?' cur':'')+'" role="listitem" data-a="go" data-to="#/m/'+m.id+'/'+u+'" title="'+esc(UL(m)+u+' · '+lab)+'" aria-label="'+esc(UL(m)+u+': '+lab)+'"></button>';
+  }).join('')+'</div>';
+}
+/* a key for the city: which building is which module, how far it is, who is behind */
+function cityKeyHTML(sem){
+  if(!sem.modules.length)return '';
+  return '<details class="citykey"><summary>'+_t("What the buildings are")+'</summary><p class="foot" style="margin:0">'+_t("Each building is a module and each floor a week. A lit window is a floor you have passed.")+'</p><ul>'
+   +sem.modules.map(function(m){var c=litCount(m),p=modPace(m,sem);return '<li><button class="keyitem" data-a="go" data-to="#/m/'+m.id+'"><i class="kswatch" style="--h:'+m.h+'"></i><strong>'+esc(m.code)+'</strong><span class="foot">'+c+'/'+m.units+'</span>'+paceChip(p)+'</button></li>';}).join('')+'</ul></details>';
+}
+/* the three things students do all the time, one tap away */
+function quickBarHTML(sem){
+  var n=nextUp(sem);
+  return '<section class="quick" aria-label="'+esc(_t("Quick actions"))+'"><form class="row" data-form="qsearch"><label class="sr" for="qs">'+_t("Find a module or document")+'</label><input type="search" id="qs" class="grow" placeholder="'+esc(_t("Find a module or document…"))+'" autocomplete="off" maxlength="120"><button class="btn" type="submit">'+_t("Search")+'</button></form>'
+   +'<div class="row">'+(n?'<button class="btn" data-a="go" data-to="#/m/'+n.m.id+'/'+n.u+'/study">'+_t("Start a quiz")+' · '+esc(n.m.code)+' '+esc(UL(n.m)+n.u)+'</button>':'<button class="btn" data-a="go" data-to="#/port">'+_t("Add files")+'</button>')
+   +'<button class="btn ghost" data-a="go" data-to="#/plan">'+_t("Plan")+(planDueNow()?' · '+planDueNow():'')+'</button></div></section>';
+}
+/* ----- welcome tour: a few short steps that point at the main places, so the screens can stay quiet ----- */
+function tourSteps(){return [
+  {to:'',t:_t("Your city"),d:_t("Each building is a module and each floor a week. A lit window is a floor you have passed.")},
+  {to:'#/port',t:_t("The Port"),d:_t("Drop your slides and scripts here. Preview any file first, then import it or discard it.")},
+  {to:'#/search',t:_t("Search"),d:_t("Find modules, floors, files and notes in one place. Every module keeps the colour of its building.")},
+  {to:'#/deadlines',t:_t("Deadlines and plan"),d:_t("Deadlines, questions and review reminders, as a calendar or a list.")},
+  {to:'#/shop',t:_t("Coins and shop"),d:_t("Coins are a reward for studying. Spend them on decorations whenever you like.")},
+  {to:'#/settings',t:_t("Settings"),d:_t("Choose gentle mode, quiz length and the AI option for questions. You can repeat this tour here any time.")}
+];}
+function tourEnd(){ui.tour=null;state.tour=true;save();render();}
+/* starts by itself once, for someone who has not added or studied anything yet */
+function tourAutoHTML(r){
+  if(!ui.tour&&!ui.tourSeen&&r.name==='campus'&&!state.tour&&!state.onb&&state.sems.length){
+    var sem=curSem();
+    if(sem&&!sem.demo&&!FILES.some(function(f){return f.status==='imported'&&f.sem===sem.id;})&&totals(sem).l===0){ui.tour={i:0};}
+    ui.tourSeen=true;
+  }
+  var t=ui.tour;if(!t)return '';
+  var st=tourSteps(),s=st[Math.min(t.i,st.length-1)],last=t.i>=st.length-1;
+  return '<aside class="tour" role="dialog" aria-labelledby="tourt" aria-modal="false"><p class="eyebrow">'+_t("Quick tour")+' · '+(t.i+1)+' / '+st.length+'</p><h2 id="tourt">'+s.t+'</h2><p style="margin:0">'+s.d+'</p><div class="row"><button class="btn ghost small" data-a="tourend">'+_t("Skip the tour")+'</button><span class="grow"></span>'+(t.i>0?'<button class="btn ghost small" data-a="tourprev">'+_t("Back")+'</button>':'')+'<button class="btn small" data-a="tournext">'+(last?_t("Done"):_t("Next"))+'</button></div></aside>';
+}
+function tourMark(){
+  var to=ui.tour?tourSteps()[Math.min(ui.tour.i,tourSteps().length-1)].to:'';
+  document.querySelectorAll('.navbtn').forEach(function(b){b.classList.toggle('tourhl',!!to&&b.dataset.to===to);});
+}
+/* first steps, shown until the student has a lit floor, and always dismissible */
+function onboardHTML(sem){
+  if(state.onb||sem.demo)return '';
+  var hasFiles=FILES.some(function(f){return f.status==='imported'&&f.sem===sem.id;}),lit=totals(sem).l>0;
+  if(hasFiles&&lit)return '';
+  var n=nextUp(sem);
+  function step(done,text,btn){return '<li class="'+(done?'done':'')+'"><span class="tick" aria-hidden="true">'+(done?'✓':'•')+'</span><span class="grow">'+text+'</span>'+(done?'':btn)+'</li>';}
+  return '<section class="card stack onb"><div class="row between"><h3>'+_t("How Booklyn works")+'</h3><div class="row tight"><button class="btn small" data-a="tourstart">'+_t("Take the tour")+'</button><button class="btn ghost small" data-a="onbdone">'+_t("Hide this")+'</button></div></div><ol class="steps3">'
+   +step(sem.modules.length>0,_t("Set up your modules"),'<button class="btn small ghost" data-a="go" data-to="#/setup/module">'+_t("Add a module")+'</button>')
+   +step(hasFiles,_t("Add your slides and scripts in the Port"),'<button class="btn small" data-a="go" data-to="#/port">'+_t("Open the Port")+'</button>')
+   +step(lit,_t("Study a floor and pass the short check to light it"),n?'<button class="btn small" data-a="go" data-to="#/m/'+n.m.id+'/'+n.u+'/study">'+_t("Start")+'</button>':'')
+   +step(false,_t("Earn coins, decorate your city and see which modules need you"),'<button class="btn small ghost" data-a="go" data-to="#/coins">'+_t("How coins work")+'</button>')
+   +'</ol></section>';
+}
+
+/* ================= coins: when, why and how many, and what they are for ================= */
+function vCoins(){
+  var tot=PL.ledgerTotals(state.ledger),rent=rentPerDay();
+  var h='<button class="back" data-a="go" data-to="#/">'+_t("← Campus")+'</button><header class="stack"><p class="eyebrow">'+_t("Coins")+'</p><h1 tabindex="-1" id="h1">'+state.coins+' '+_t("coins")+'</h1><p class="lede">'+_t("Coins are a reward for studying. Nothing takes coins away except what you choose to buy.")+'</p></header>';
+  h+='<section class="card stack"><h2>'+_t("How you earn them")+'</h2><ul class="list tight earn">'
+   +'<li><strong>+10</strong><span>'+_t("the first time you light a floor")+'</span></li>'
+   +'<li><strong>+5</strong><span>'+_t("when you light a floor again after it was due")+'</span></li>'
+   +'<li><strong>+15</strong><span>'+_t("when a week is lit in every module")+'</span></li>'
+   +'<li><strong>+50</strong><span>'+_t("when every floor of a module is lit")+'</span></li>'
+   +'<li><strong>+1</strong><span>'+_t("per lit floor, every day")+' · '+_t("rent from your guests, up to 25 a day, kept for 3 days")+(rent?' · '+_t("now: +")+rent+_t(" a day"):'')+'</span></li></ul></section>';
+  h+='<section class="card stack"><h2>'+_t("From a quiz to your city")+'</h2><ol class="steps3"><li><span class="tick">1</span><span>'+_t("Pass the check of a floor: its light goes on and you earn coins.")+'</span></li><li><span class="tick">2</span><span>'+_t("A guest moves in and pays rent every day while the light is on.")+'</span></li><li><span class="tick">3</span><span>'+_t("Spend coins in the Shop on trees, lamps, roofs and paint. They appear on your buildings.")+'</span></li></ol>'
+   +'<div class="row"><button class="btn" data-a="go" data-to="#/shop">'+_t("Open the Shop")+'</button><button class="btn ghost" data-a="go" data-to="#/">'+_t("See the city")+'</button></div></section>';
+  h+='<section class="card"><details><summary><h2 style="display:inline">'+_t("What they buy")+'</h2></summary><ul class="list tight" style="margin-top:10px">'
+   +['tree','lamp','flowers','fence','bench','fountain','pool','statue','garden','solar','dish','tank','roofpool','helipad','paint','shield'].map(function(k){return '<li><span>'+esc(shopLabel(k))+'</span> <strong>'+PRICE[k]+'</strong></li>';}).join('')
+   +'<li><span>'+_t("New look for the whole island")+'</span> <strong>'+PRICE.scene+'</strong></li><li><span>'+_t("A car or a person for your streets")+'</span> <strong>'+PRICE.vehicle+'</strong></li></ul></details></section>';
+  h+='<section class="stack"><h2>'+_t("Your history")+'</h2>';
+  if(!state.ledger.length)h+='<p class="lede">'+_t("No coins earned yet. Pass the check of a floor to earn your first 10.")+'</p>';
+  else h+='<p class="foot">'+_t("Earned ")+tot.earned+_t(" · spent ")+tot.spent+'</p><ul class="list">'+state.ledger.slice().reverse().map(function(e){var m=e.mod?M(e.mod):null;return '<li><div class="item"><span class="amt '+(e.n>0?'plus':'minus')+'">'+(e.n>0?'+':'−')+Math.abs(e.n)+'</span><div class="grow"><div class="t">'+esc(e.why||'')+'</div><div class="s">'+(m?esc(m.code)+' · ':'')+esc(new Date(e.t).toLocaleDateString(LOC(),{day:'numeric',month:'short'}))+'</div></div></div></li>';}).join('')+'</ul><p class="foot">'+_t("The last 60 changes are kept.")+'</p>';
+  return h+'</section>'+foot();
+}
+
+/* ================= plan: questions, deadlines and review reminders on one calendar or list ================= */
+function planItems(){
+  var items=[],alive={};
+  state.sems.forEach(function(s){s.modules.forEach(function(m){alive[m.id]=m;});});
+  var sem=curSem();
+  if(sem)semDeadlines(sem).forEach(function(d){if(!state.tasksDone[d.id])items.push({date:d.date,kind:'deadline',title:d.title,mod:d.mod||'',to:'#/deadlines'});});
+  state.questions.forEach(function(q){if(q.due&&!q.done&&alive[q.mod])items.push({date:q.due,kind:'question',title:q.text,mod:q.mod,to:'#/questions'});});
+  Object.keys(state.rem).forEach(function(k){var p=k.split(':'),m=alive[p[0]];if(m&&+p[1]>=1&&+p[1]<=m.units)items.push({date:state.rem[k],kind:'review',title:_t("Review: ")+m.titles[+p[1]-1],mod:m.id,to:'#/m/'+m.id+'/'+p[1],key:k});});
+  return items.sort(function(a,b){return a.date<b.date?-1:a.date>b.date?1:0;});
+}
+function planDueNow(){var t=qToday();return planItems().filter(function(i){return i.date<=t;}).length;}
+function planRow(i){
+  var m=i.mod?M(i.mod):null,today=qToday(),late=i.date<today;
+  return '<li><div class="item"><span class="kdot k-'+i.kind+'" aria-hidden="true"></span><div class="grow"><div class="t" style="overflow-wrap:anywhere">'+esc(i.title)+'</div><div class="s">'+({deadline:_t("Deadline"),question:_t("Question"),review:_t("Review")}[i.kind])+(m?' · '+esc(m.code):'')+' · '+esc(fmt(i.date))+'</div></div>'
+   +'<div class="row tight planact">'+(late?'<span class="chip warn">'+_t("Overdue")+'</span>':i.date===today?'<span class="chip">'+_t("Today")+'</span>':'')
+   +'<button class="btn small ghost" data-a="go" data-to="'+esc(i.to)+'">'+_t("Open")+'</button>'+(i.key?'<button class="btn small ghost" data-a="remclear" data-k="'+esc(i.key)+'">'+_t("Clear")+'</button>':'')+'</div></div></li>';
+}
+function vPlan(){
+  var sem=curSem();if(!sem)return vWelcome();
+  var now=new Date();if(ui.calY===undefined){ui.calY=now.getFullYear();ui.calM=now.getMonth();}
+  var items=planItems(),by=PL.byDay(items),today=qToday(),view=state.calView==='list'?'list':'month';
+  var h='<button class="back" data-a="go" data-to="#/">'+_t("← Campus")+'</button><header class="stack"><p class="eyebrow">'+_t("Plan")+'</p><h1 tabindex="-1" id="h1">'+_t("Your calendar")+'</h1><p class="lede">'+_t("Deadlines, lesson questions with a date and review reminders, all in one place.")+'</p></header>';
+  h+='<div class="tabs" role="tablist"><button role="tab" aria-selected="'+(view==='month')+'" data-a="calview" data-v="month">'+_t("Month")+'</button><button role="tab" aria-selected="'+(view==='list')+'" data-a="calview" data-v="list">'+_t("List")+'</button></div>';
+  h+='<ul class="calkey" aria-hidden="true"><li><i class="kdot k-deadline"></i>'+_t("Deadline")+'</li><li><i class="kdot k-question"></i>'+_t("Question")+'</li><li><i class="kdot k-review"></i>'+_t("Review")+'</li></ul>';
+  if(!items.length)h+='<p class="lede">'+_t("Nothing planned yet. Add a deadline, give a question a lesson date, or plan a review below.")+'</p>';
+  if(view==='month'){
+    var grid=PL.monthGrid(ui.calY,ui.calM),title=new Date(ui.calY,ui.calM,1).toLocaleDateString(LOC(),{month:'long',year:'numeric'}),dn=[1,2,3,4,5,6,7].map(function(d){return new Date(2024,0,d).toLocaleDateString(LOC(),{weekday:'short'});});
+    h+='<section class="card stack cal"><div class="row between"><button class="btn ghost small" data-a="calnav" data-d="-1" aria-label="'+esc(_t("Previous month"))+'">‹</button><h2 style="margin:0">'+esc(title)+'</h2><button class="btn ghost small" data-a="calnav" data-d="1" aria-label="'+esc(_t("Next month"))+'">›</button></div>'
+     +'<div class="calgrid" role="grid"><div class="calhead" role="row">'+dn.map(function(d){return '<span role="columnheader">'+esc(d)+'</span>';}).join('')+'</div>'
+     +grid.map(function(row){return '<div class="calrow" role="row">'+row.map(function(c){var its=by[c.iso]||[],kinds={};its.forEach(function(i){kinds[i.kind]=1;});
+        return '<button role="gridcell" class="calday'+(c.inMonth?'':' out')+(c.iso===today?' today':'')+(ui.calDay===c.iso?' sel':'')+'" data-a="calday" data-d="'+c.iso+'" aria-label="'+esc(fmt(c.iso)+(its.length?', '+its.length+_pl(its.length,' item',' items'):''))+'"><span>'+c.day+'</span><span class="dots">'+Object.keys(kinds).map(function(k){return '<i class="kdot k-'+k+'"></i>';}).join('')+'</span></button>';}).join('')+'</div>';}).join('')+'</div>'
+     +'<div class="row"><button class="btn ghost small" data-a="caltoday">'+_t("Today")+'</button></div></section>';
+    if(ui.calDay){var di=by[ui.calDay]||[];h+='<section class="stack"><h3>'+esc(fmt(ui.calDay))+'</h3>'+(di.length?'<ul class="list">'+di.map(planRow).join('')+'</ul>':'<p class="lede">'+_t("Nothing on this day.")+'</p>')+'</section>';}
+  } else {
+    var over=items.filter(function(i){return i.date<today;}),tod=items.filter(function(i){return i.date===today;}),soon=items.filter(function(i){return i.date>today&&daysTo({date:i.date})<=7;}),later=items.filter(function(i){return daysTo({date:i.date})>7;});
+    function grp(t,l){return l.length?'<section class="stack"><h3>'+t+'</h3><ul class="list">'+l.map(planRow).join('')+'</ul></section>':'';}
+    h+=grp(_t("Overdue"),over)+grp(_t("Today"),tod)+grp(_t("Next 7 days"),soon)+grp(_t("Later"),later);
+  }
+  /* plan a review of one floor */
+  if(!ui.pMod||!M(ui.pMod))ui.pMod=sem.modules[0]?sem.modules[0].id:'';
+  var pm=M(ui.pMod);
+  h+='<section class="card stack"><h3>'+_t("Plan a review")+'</h3><form class="stack" data-form="remadd"><div class="grid2"><label class="f">'+_t("Module")+'<select data-c="pmod" name="mod">'+state.sems.map(function(sm){return '<optgroup label="'+esc(sm.name)+'">'+sm.modules.map(function(x){return '<option value="'+x.id+'"'+(x.id===ui.pMod?' selected':'')+'>'+esc(x.code+' · '+x.name)+'</option>';}).join('')+'</optgroup>';}).join('')+'</select></label>'
+   +'<label class="f">'+_t("Floor")+'<select name="unit">'+(pm?Array.apply(null,{length:pm.units}).map(function(_,i){return '<option value="'+(i+1)+'">'+esc(UL(pm)+(i+1)+(pm.titles[i]&&pm.titles[i]!==UL(pm)+(i+1)?' · '+pm.titles[i]:''))+'</option>';}).join(''):'')+'</select></label></div>'
+   +'<label class="f">'+_t("Date")+'<input type="date" name="date" required></label><div class="row"><button class="btn" type="submit">'+_t("Add reminder")+'</button></div></form></section>';
+  return h+foot();
+}
+/* a review date for one floor, set from the floor page */
+function remUnitHTML(m,u){
+  var k=m.id+':'+u,d=state.rem[k]||'';
+  return '<section class="card stack"><h3>'+_t("Review reminder")+'</h3><div class="row"><label class="f grow">'+_t("Remind me to review this floor on")+'<input type="date" data-c="remdate" data-k="'+k+'" value="'+esc(d)+'"></label>'+(d?'<button class="btn ghost small" data-a="remclear" data-k="'+k+'">'+_t("Clear")+'</button>':'')+'</div><p class="foot" style="margin:0">'+_t("It shows up in your calendar and on the campus screen on that day.")+'</p></section>';
+}
+/* a note while studying: pick the file, add a page, slide or time if you like */
+function quickNoteHTML(m,u){
+  var recs=mats(m,u).filter(function(x){return x.blob;});
+  if(!recs.length)return '';
+  return '<form class="card stack" data-form="snadd" data-file="'+recs[0].id+'"><h3>'+_t("Note while you study")+'</h3>'
+   +(recs.length>1?'<label class="f">'+_t("About which file?")+'<select name="file">'+recs.map(function(x){return '<option value="'+x.id+'">'+esc(x.name)+'</option>';}).join('')+'</select></label>':'')
+   +'<label class="f">'+_t("Your note")+'<textarea id="sntext" name="text" rows="2" maxlength="'+SN.MAX_TEXT+'" placeholder="'+esc(_t("What do you want to remember?"))+'"></textarea></label>'
+   +'<label class="f">'+_t("Page, slide or time (optional)")+'<input type="text" name="loc" inputmode="numeric" placeholder="12"></label>'
+   +'<div class="row"><button class="btn small" type="submit">'+_t("Save note")+'</button><span class="foot">'+SN.count(state.snotes,recs[0].id)+_pl(SN.count(state.snotes,recs[0].id),' note',' notes')+'</span></div></form>';
+}
+function rewardSettingsHTML(){
+  return '<section class="card stack"><h3>'+_t("Study and rewards")+'</h3>'
+   +'<label class="check"><input type="checkbox" data-c="gentle" '+(state.gentle?'checked':'')+'><div><div class="t">'+_t("Gentle mode")+'</div><div class="s">'+_t("A light you do not renew in time is marked “due for review” instead of switching off. You never lose a guest, a light or a coin for missing a goal. Turn it off if you want lights to fade.")+'</div></div></label>'
+   +'<label class="check"><input type="checkbox" data-c="cars" '+(state.cars!==false?'checked':'')+'><div><div class="t">'+_t("Moving cars in the city")+'</div><div class="s">'+_t("A small animation that runs only while the city is on screen. It stops by itself if your device asks for less motion.")+'</div></div></label>'
+   +quizPrefsHTML(null,0,true)
+   +'<div class="row"><button class="btn small ghost" data-a="go" data-to="#/coins">'+_t("How coins work")+'</button><button class="btn small ghost" data-a="tourstart">'+_t("Show the quick tour again")+'</button></div></section>';
 }
 
 function vSettings(){
@@ -2014,6 +2437,7 @@ function vSettings(){
   if(!filesOK) h+=("<div class=\"notice warn\">"+_t("This browser cannot store files, so importing will not work here.")+"</div>");
   h+=("<section class=\"card stack\"><label class=\"f\">"+_t("Your name")+"<input type=\"text\" id=\"nm\" value=\"")+esc(state.name)+'" maxlength="30"></label>'
    +("<fieldset style=\"border:0;padding:0;margin:0\" class=\"stack\"><legend class=\"f\" style=\"margin-bottom:6px\">"+_t("Theme")+"</legend><div class=\"tabs\" role=\"radiogroup\">")+['system','light','dark'].map(function(t){return '<button role="radio" aria-checked="'+(state.theme===t)+'" aria-selected="'+(state.theme===t)+'" data-a="theme" data-v="'+t+'">'+_t(t[0].toUpperCase()+t.slice(1))+'</button>';}).join('')+'</div></fieldset></section>';
+  h+=rewardSettingsHTML();
   if(sem) h+='<section class="card stack"><h3>'+esc(sem.name)+'</h3><div class="row"><button class="btn small ghost" data-a="finish">'+(sem.finished?_t("Reopen this semester"):_t("Mark as finished"))+("</button><button class=\"btn small ghost\" data-a=\"newsem\">"+_t("＋ New semester")+"</button></div>")
    +'<div class="row">'+(ui.confirm==='sem'?("<button class=\"btn small danger\" data-a=\"rmsem2\">"+_t("Remove it and its files")+"</button><button class=\"btn small ghost\" data-a=\"del0\">"+_t("Cancel")+"</button>"):("<button class=\"btn small ghost\" data-a=\"rmsem1\">"+_t("Remove this semester…")+"</button>"))+'</div></section>';
   h+=("<section class=\"card stack\"><h3>"+_t("Storage")+"</h3><p class=\"lede\" id=\"stor\">"+_t("Checking…")+"</p><div class=\"row\"><button class=\"btn small ghost\" data-a=\"persist\">"+_t("Ask the browser to keep my files")+"</button></div></section>");
@@ -2328,14 +2752,14 @@ function todayFloors(sem){
   var out=[];
   sem.modules.forEach(function(m){for(var u=1;u<=m.units;u++){
     var st=uStatus(m,u),li=(st==='lit'||st==='fading')?litInfo(m.id+':'+u):null;
-    out.push({k:m.id+':'+u,m:m,u:u,st:st,until:(li&&li.until)||0,left:(li&&li.left)||0});
+    out.push({k:m.id+':'+u,m:m,u:u,st:st,until:(li&&li.until)||0,left:(li&&li.left)||0,due:!!(li&&li.due)});
   }});
   return out;
 }
 function todayRow(x){
   var m=x.m;
   return '<li><div class="item today"><span class="floor" style="--h:'+m.h+'">'+x.u+'</span><div class="grow"><div class="t">'+esc(m.code)+' · '+esc(m.titles[x.u-1])+'</div><div class="s">'
-    +(x.st==='fading'?_t("The light fades in ")+cdSpan(x.until,true):esc(m.name))+'</div></div><div class="row tight todayacts">'+todayChip(x.st)
+    +(x.st==='fading'?(x.due?_t("Due for review. Nothing is lost if you wait."):_t("The light fades in ")+cdSpan(x.until,true)):esc(m.name))+'</div></div><div class="row tight todayacts">'+todayChip(x.st)
     +'<button class="btn ghost small" data-a="todaypick" data-k="'+esc(x.k)+'">'+_t("Choose this task")+'</button></div></div></li>';
 }
 function vToday(){
@@ -2385,7 +2809,7 @@ function resultsHTML(res,opt){
   res.results.forEach(function(r){
     var d=r.doc,m=M(d.mod);if(!m)return;
     var sm=semOf(m.id),where=[];
-    if(!opt.hideMod)where.push(esc(m.code));
+    if(!opt.hideMod)where.push(esc(m.code+' · '+m.name));
     if(d.unit){where.push(esc(UL(m))+d.unit);if(d.kind!=='floor'&&m.titles[d.unit-1])where.push(esc(m.titles[d.unit-1]));}
     if(d.kind==='module'&&sm&&sm.name)where.push(esc(sm.name));
     if(d.loc)where.push(esc(d.loc));
@@ -2398,7 +2822,28 @@ function resultsHTML(res,opt){
   return h+'</ul>';
 }
 function idxText(){var x=ui.sIdx;return x.run?_t("Reading files for search: ")+x.done+' / '+x.total:'';}
-function searchResultsHTML(){return resultsHTML(SR.search(searchDocs(),ui.sq,{mod:ui.smod||''}),{hideMod:!!ui.smod});}
+/* A module as a small building card: its own colour and building, lights on, pace and week strip. Used in search and when browsing. */
+function modCardHTML(m,sem,toks){
+  var c=litCount(m),nm=toks&&toks.length?hl(m.name,toks):esc(m.name),cd=toks&&toks.length?hl(m.code,toks):esc(m.code);
+  return '<div class="modwrap" style="--h:'+m.h+'"><button class="item modcard" data-a="go" data-to="#/m/'+m.id+'"><div class="mini" style="width:100%"><span class="mbld" aria-hidden="true">'+building(m)+'</span><div class="grow"><div class="t">'+nm+'</div><div class="s">'+cd+' · '+c+_t(" of ")+m.units+_t(" lights on")+'</div></div></div><div class="bar" style="width:100%"><i style="width:'+Math.round(c/m.units*100)+'%"></i></div></button><div class="row tight" style="margin-top:6px">'+paceChip(modPace(m,sem))+'</div>'+weekStrip(m,sem)+'</div>';
+}
+function modGridHTML(mods){return '<section class="stack"><h2>'+_t("Modules")+'</h2><div class="grid2">'+mods.map(function(x){return modCardHTML(x.m,x.sem,x.toks);}).join('')+'</div></section>';}
+/* Nothing typed yet: every module is listed, so the search page is also the way to open a module. */
+function modBrowseHTML(only){
+  var all=[];
+  state.sems.forEach(function(sm){sm.modules.forEach(function(m){if(!only||m.id===only)all.push({m:m,sem:sm});});});
+  if(!all.length)return '<p class="lede">'+_t("Type a word to search.")+'</p>';
+  return '<p class="foot">'+_t("Type a word to search, or pick a module below.")+'</p>'+modGridHTML(all);
+}
+function searchResultsHTML(){
+  var res=SR.search(searchDocs(),ui.sq,{mod:ui.smod||''});
+  if(!res.toks.length)return modBrowseHTML(ui.smod||'');
+  var mods=[],rest=[];
+  res.results.forEach(function(r){if(r.doc.kind==='module'){var m=M(r.doc.mod);if(m)mods.push({m:m,sem:semOf(m.id),toks:res.toks});}else rest.push(r);});
+  var h=mods.length?modGridHTML(mods):'';
+  if(rest.length||!mods.length){var r2={};Object.keys(res).forEach(function(k){r2[k]=res[k];});r2.results=rest;r2.total=Math.max(rest.length,res.total-mods.length);h+=resultsHTML(r2,{hideMod:!!ui.smod});}
+  return h;
+}
 function paintSearch(){
   var r=route(),el;
   if(r.name==='search'){el=$('#sres');if(el)el.innerHTML=searchResultsHTML();var ix=$('#sidx');if(ix)ix.textContent=idxText();}
@@ -2431,7 +2876,7 @@ function vSearch(){
 function nav(cur){
   var items=[['campus',_t("Campus"),'#/','campus'],['port',_t("Port"),'#/port','port'],['search',_t("Search"),'#/search','search'],['deadlines',_t("Deadlines"),'#/deadlines','dead'],['shop',_t("Shop"),'#/shop','shop'],['settings',_t("Settings"),'#/settings','set']];
   if(!state.sems.length)items=items.filter(function(i){return i[0]==='campus'||i[0]==='settings';});
-  var on={module:'campus',final:'campus',unit:'campus',study:'campus',setup:'campus',today:'campus',questions:'campus',goals:'campus',file:'campus'}[cur]||cur,p=pending().length;
+  var on={module:'campus',final:'campus',unit:'campus',study:'campus',setup:'campus',today:'campus',questions:'campus',goals:'campus',file:'campus',coins:'shop',plan:'deadlines'}[cur]||cur,p=pending().length;
   return items.map(function(i){return '<button class="navbtn" data-a="go" data-to="'+i[2]+'" '+(on===i[0]?'aria-current="page"':'')+'><svg viewBox="0 0 24 24" aria-hidden="true">'+ICON[i[3]]+'</svg><span>'+i[1]+'</span>'+(i[0]==='port'&&p?'<span class="badge" aria-label="'+_pl(p,' file waiting',' files waiting')+'">'+p+'</span>':'')+'</button>';}).join('');
 }
 function render(focus){
@@ -2444,9 +2889,11 @@ function render(focus){
   if(state.theme==='light'||state.theme==='dark') document.documentElement.setAttribute('data-theme',state.theme);
   var body;
   if(!state.sems.length&&r.name!=='setup'&&r.name!=='settings'&&r.name!=='account') body=vWelcome();
-  else body=r.name==='campus'?vCampus():r.name==='port'?vPort():r.name==='module'?vModule(r):r.name==='unit'?vUnit(r):r.name==='study'?vStudy(r):r.name==='final'?vFinal(r):r.name==='deadlines'?vDeadlines():r.name==='shop'?vShop():r.name==='search'?vSearch():r.name==='today'?vToday():r.name==='questions'?vQuestions():r.name==='goals'?vGoals():r.name==='account'?vAccount():r.name==='file'?vFile(r):r.name==='setup'?vSetup():vSettings();
+  else body=r.name==='campus'?vCampus():r.name==='port'?vPort():r.name==='module'?vModule(r):r.name==='unit'?vUnit(r):r.name==='study'?vStudy(r):r.name==='final'?vFinal(r):r.name==='deadlines'?vDeadlines():r.name==='shop'?vShop():r.name==='coins'?vCoins():r.name==='plan'?vPlan():r.name==='search'?vSearch():r.name==='today'?vToday():r.name==='questions'?vQuestions():r.name==='goals'?vGoals():r.name==='account'?vAccount():r.name==='file'?vFile(r):r.name==='setup'?vSetup(r):vSettings();
   if(r.name!=='study'&&study){pauseTimer();study=null;}
-  $('#app').innerHTML=("<nav class=\"rail\" aria-label=\""+_t("Main")+"\"><div class=\"brand\"><img src=\"icon.svg\" alt=\"\" width=\"30\" height=\"30\">Booklyn<small>"+_t("Keep your lights on")+"</small></div>")+nav(r.name)+'<div class="langrail">'+acctBtn()+langBar()+'</div></nav><main class="main"><div class="langtop">'+acctBtn()+langBar()+'</div>'+body+("</main><nav class=\"tabbar\" aria-label=\""+_t("Main")+"\">")+nav(r.name)+'</nav>';
+  $('#app').innerHTML=("<nav class=\"rail\" aria-label=\""+_t("Main")+"\"><div class=\"brand\"><img src=\"icon.svg\" alt=\"\" width=\"30\" height=\"30\">Booklyn<small>"+_t("Keep your lights on")+"</small></div>")+nav(r.name)+'<div class="langrail">'+acctBtn()+langBar()+'</div></nav><main class="main"><div class="langtop">'+acctBtn()+langBar()+'</div>'+body+("</main><nav class=\"tabbar\" aria-label=\""+_t("Main")+"\">")+nav(r.name)+'</nav>'+prevHTML()+tourAutoHTML(r);
+  tourMark();
+  if(ui.prev&&!ui.prev.focused){var pc=$('.pv [data-a="prevclose"]');if(pc){ui.prev.focused=1;pc.focus({preventScroll:true});}}
   document.documentElement.classList.toggle('cityfull',!!ui.cityFull);
   if(focus){var h1=$('#h1');if(h1)h1.focus({preventScroll:true});window.scrollTo(0,0);}
   if(r.name==='search'){var sqi=$('#sq');if(sqi&&focus&&!ui.sq)sqi.focus({preventScroll:true});indexFiles();}
@@ -2595,7 +3042,9 @@ function setLit(k){
     var bk='b:'+m.id,all=true;for(var i=1;i<=m.units;i++)if(!realOn(m,i))all=false;
     if(!state.paid[bk]&&all){state.paid[bk]=1;res.coins+=50;res.notes.push(m.code+_t(" complete (+50)"));}
   }
-  state.coins+=res.coins;save();return res;
+  state.coins+=res.coins;
+  if(res.coins)PL.addLedger(state.ledger,res.coins,res.notes.join(', '),m?m.id:'');
+  save();return res;
 }
 function rewardHTML(){
   var r=study&&study.reward;if(!r||!r.coins)return '';
@@ -2652,7 +3101,7 @@ document.addEventListener('click',function(e){
       var sk2=b.dataset.scene;if(!SCENES[sk2])return;
       if(sk2==='park'||state.sceneOwn[sk2]){state.scenery['*']=sk2;ui.shopPrev='';save();render();return;}
       if(!canPay(PRICE.scene)){toast(_t("Not enough coins yet."));return;}
-      pay(PRICE.scene);state.sceneOwn[sk2]=true;state.scenery['*']=sk2;ui.shopPrev='';save();render();toast(_t("Your island has a new look."));return;
+      pay(PRICE.scene,_t("New look: ")+sceneName(sk2));state.sceneOwn[sk2]=true;state.scenery['*']=sk2;ui.shopPrev='';save();render();toast(_t("Your island has a new look."));return;
     }
     var cost=PRICE[it];if(!cost)return;
     if(!canPay(cost)){toast(_t("Not enough coins yet."));return;}
@@ -2664,7 +3113,7 @@ document.addEventListener('click',function(e){
       else if(['garden','roofpool','helipad','solar','dish','tank'].indexOf(it)>=0){if(roofOf(dd)===it)return;dd.roof=it;delete dd.garden;}
       else if(it==='paint'){dd.hue=+b.dataset.hue;}
     }
-    pay(cost);ui.shopTry=null;save();render();toast(_t("Bought. It is already in your city."));
+    pay(cost,shopLabel(it),sm2?sm2.id:'');ui.shopTry=null;save();render();toast(_t("Bought. It is already in your city."));
   }
   else if(a==='shield'){var sk=b.dataset.k,sli=litInfo(sk);if(state.shields>0&&sli&&sli.state==='fading'){state.shields--;state.lit[sk]=Date.now();save();render();toast(_t("Shield used. The light is back to full."));}}
   else if(a==='tcoinsset'){if(!isAdminNow())return;var inp=document.getElementById('admcoins'),nv=Math.floor(+(inp&&inp.value));if(!isFinite(nv)||nv<0||nv>99999999){toast(_t("Enter a number from 0 to 99,999,999."));return;}state.coins=nv;save();render();toast(_t("Coins: ")+state.coins);}
@@ -2686,22 +3135,19 @@ document.addEventListener('click',function(e){
   else if(a==='fagain'&&fp){fp.step='start';fp.quiz=[];fp.answers=[];fp.sess=null;fp.plan=null;render(true);}
   else if(a==='leave'){pauseTimer();study=null;go(b.dataset.to);}
   else if(a==='tab'){ui.tab=b.dataset.v;render();}
+  else if(a==='calview'){state.calView=b.dataset.v==='list'?'list':'month';save();render();}
+  else if(a==='calnav'){var cm=ui.calM+(+b.dataset.d||0),cy=ui.calY;if(cm<0){cm=11;cy--;}if(cm>11){cm=0;cy++;}ui.calM=cm;ui.calY=cy;render();}
+  else if(a==='calday'){ui.calDay=ui.calDay===b.dataset.d?'':b.dataset.d;render();}
+  else if(a==='caltoday'){var nw=new Date();ui.calY=nw.getFullYear();ui.calM=nw.getMonth();ui.calDay=qToday();render();}
+  else if(a==='onbdone'){state.onb=true;save();render();}
+  else if(a==='remclear'){delete state.rem[b.dataset.k];save();render();}
+  else if(a==='move'){ui.moveId=ui.moveId===b.dataset.id?'':b.dataset.id;render();}
   else if(a==='newsem'){ui.setup=null;go('#/setup');}
   else if(a==='demo'){seedDemo();ui.cityBuild=true;ui.cityAuto=true;ui.cityT={x:0,y:0,k:1};save();go('#/');}
-  else if(a==='addmod'){ui.setup.mods.push({code:'',name:'',units:14,kw:'',ul:''});render();}
+  else if(a==='addmod'){ui.setup.touched=true;ui.setup.mods.push({code:'',name:'',units:14,kw:'',ul:''});render();}
   else if(a==='rmmod'){ui.setup.mods.splice(+b.dataset.i,1);render();}
-  else if(a==='buildsem'){
-    var S=ui.setup,mods=S.mods.filter(function(m){return String(m.code).trim()&&String(m.name).trim();});
-    if(!mods.length){toast(_t("Add at least one module with a code and a name."));return;}
-    var sem={id:uid(),name:String(S.sname).trim()||_t("Semester"),start:S.start||'',demo:false,finished:false,modules:[]};
-    mods.forEach(function(m,i){
-      var code=String(m.code).trim().toUpperCase().slice(0,8),n=clamp(parseInt(m.units,10)||14,1,MAXU),t=[];
-      var ulk=m.ul==="topic"||m.ul==="chapter"?m.ul:"";for(var u=1;u<=n;u++)t.push(UL({ul:ulk})+u);
-      sem.modules.push({id:uid(),ul:ulk||undefined,code:code,name:String(m.name).trim(),h:HUES[(state.sems.length*3+i)%HUES.length],units:n,kw:String(m.kw).trim()||ALIASES[code]||'',titles:t,base:{}});
-    });
-    if(S.name)state.name=S.name;
-    state.sems.push(sem);state.activeSem=sem.id;ui.setup=null;ui.cityBuild=true;ui.cityAuto=true;ui.cityT={x:0,y:0,k:1};save();go('#/');toast(_t("Your district is ready. Tap a building to add its first files."));
-  }
+  else if(a==='buildsem'){setupBuild();}
+  else if(a==='setupmode'){var wm=b.dataset.v==='module'?'module':'semester';if(ui.setup){var keep=ui.setup;ui.setup=setupDefaults(wm);ui.setup.mode=wm;ui.setup.name=keep.name;ui.setup.mods=keep.mods;ui.setup.touched=true;}render();}
   else if(a==='pknew'){pkCreate('create');}
   else if(a==='pkin'){pkLogin();}
   else if(a==='pkadd'){pkCreate('register');}
@@ -2745,6 +3191,16 @@ document.addEventListener('click',function(e){
   else if(a==='pickfolder'){ui.preset=null;$('#fd').click();}
   else if(a==='pickhere'){ui.preset={mod:b.dataset.mod,unit:+b.dataset.unit};$('#fi').click();}
   else if(a==='samples'){sampleFiles();}
+  else if(a==='prev'){openPreview(id);}
+  else if(a==='prevclose'){ui.prev=null;render();}
+  else if(a==='previmp'){previewImport();}
+  else if(a==='prevdisc'){if(ui.prev){ui.prev.discard=true;render();}}
+  else if(a==='prevdiscno'){if(ui.prev){ui.prev.discard=false;render();}}
+  else if(a==='prevdiscyes'){if(ui.prev){var pid=ui.prev.id;ui.prev=null;ui.portDel={kind:'one',ids:[pid]};ui.portRes=null;portDelete();}}
+  else if(a==='tourstart'){ui.tour={i:0};go('#/');render();}
+  else if(a==='tournext'){var ts=tourSteps();if(ui.tour&&ui.tour.i<ts.length-1){ui.tour.i++;render();}else{tourEnd();}}
+  else if(a==='tourprev'){if(ui.tour&&ui.tour.i>0){ui.tour.i--;render();}}
+  else if(a==='tourend'){tourEnd();}
   else if(a==='confirm'){var f=fileById(id);if(f){IM.commitPatch(fileStore,[f],function(){return {confirmed:true};}).then(function(r){if(!r.ok)toast(saveErr(r.error));render();});}}
   else if(a==='import'){
     if(ui.busyImport)return;
@@ -2806,6 +3262,11 @@ document.addEventListener('click',function(e){
   else if(a==='treset'){pauseTimer();study.remaining=1500;render();}
   else if(a==='tocheck'){pauseTimer();goCheck();}
   else if(a==='badq'){reportBad(b.dataset.why);render();}
+  else if(a==='swapq'){var swr=replaceQuestion('offtopic');toast(swr?_t("Replaced. The other question will not come back."):_t("There is no other question for this floor right now. This one will not come back."));render();}
+  else if(a==='qbedit'){ui.qbEdit=b.dataset.id;ui.qbOpen=b.dataset.k;render();}
+  else if(a==='qbcancel'){ui.qbEdit='';render();}
+  else if(a==='qbhide'){var hk=b.dataset.k,hb=bankGet(hk);hb.q.forEach(function(x){if(x.id===b.dataset.id){x.bad=true;x.badWhy='hidden';}});bankPut(hk,hb);ui.qbOpen=hk;render();toast(_t("Hidden. It will not come back."));}
+  else if(a==='qbshow'){var sk3=b.dataset.k,sb3=bankGet(sk3);sb3.q.forEach(function(x){if(x.bad)x.bad=false;});bankPut(sk3,sb3);ui.qbOpen=sk3;render();}
   else if(a==='pick'){var i=+b.dataset.i,qz=study.quiz||quizFor(M(study.k.split(':')[0]),+study.k.split(':')[1]),q=qz[study.q],ok=i===q.a;study.picked=i;if(ok)study.score++;study.answers[study.q]={q:q,ok:ok,bad:false};if(q.k){var bk=bankGet(q.k);QC.recordAnswer(bk,q.id,ok);bankPut(q.k,bk);}render();var nb=document.querySelector('[data-a="nextq"]');if(nb)nb.focus();}
   else if(a==='nextq'){var qz2=study.quiz||quizFor(M(study.k.split(':')[0]),+study.k.split(':')[1]);if(study.q<qz2.length-1){study.q++;study.picked=null;render(true);}else{finishQuiz();render(true);}}
   else if(a==='retryprep'){goCheck();}
@@ -2853,6 +3314,18 @@ document.addEventListener('change',function(e){
   if(t.dataset.dl){ui.dl[t.dataset.dl]=t.value;return;}
   if(!c)return;
   if(c==='lang'){setLang(t.value);render(false);return;}
+  if(c==='medit'){var em=M(t.dataset.m),fk=t.dataset.f;if(!em)return;var v=String(t.value||'').replace(/\s+/g,' ').trim();
+    if(fk==='name'){if(!v){t.value=em.name;return;}em.name=v.slice(0,60);}
+    else if(fk==='code'){var sm0=semOf(em.id);em.code=(v.toUpperCase().slice(0,8))||PL.autoCode(em.name,sm0?sm0.modules.filter(function(x){return x.id!==em.id;}).map(function(x){return x.code;}):[]);}
+    else if(fk==='kw'){em.kw=v.slice(0,400);}
+    ui.modEdit=em.id;save();render();toast(_t("Module saved."));return;}
+  if(c==='qpl'){state.qprefs.lang=['auto','en','de','es','fr'].indexOf(t.value)>-1?t.value:'auto';ui.qpOpen=true;save();render();return;}
+  if(c==='qpv'){state.qprefs.level=['easy','mixed','hard'].indexOf(t.value)>-1?t.value:'mixed';ui.qpOpen=true;save();render();return;}
+  if(c==='qpn'){state.qprefs.len=+t.value===10?10:5;ui.qpOpen=true;save();render();return;}
+  if(c==='qps'){if(t.value==='first'||t.value==='off')state.qprefs.src[t.dataset.id]=t.value;else delete state.qprefs.src[t.dataset.id];ui.qpOpen=true;save();render();return;}
+  if(c==='quickmod'){if(t.value)go('#/m/'+t.value);return;}
+  if(c==='pmod'){ui.pMod=t.value;render();return;}
+  if(c==='remdate'){var rk=t.dataset.k;if(/^\d{4}-\d{2}-\d{2}$/.test(t.value))state.rem[rk]=t.value;else delete state.rem[rk];save();render();if(t.value)toast(_t("Reminder set."));return;}
   if(c==='ulabel'){var um=M(t.dataset.m);if(um){ulSet(um,t.value);save();render();}return;}
   if(c==='sem'){if(t.value==='__new'){ui.setup=null;go('#/setup');}else{state.activeSem=t.value;ui.cityAll=false;save();render();cityGoto(cityFocusT(state.activeSem));}}
   else if(c==='seen'){if(t.checked)state.seen[t.dataset.id]=true;else delete state.seen[t.dataset.id];save();render();}
@@ -2860,6 +3333,8 @@ document.addEventListener('change',function(e){
   else if(c==='shopmod'){ui.shopMod=t.value;ui.shopTry=null;render();}
   else if(c==='pin'){var pk=t.dataset.k;if(t.checked)state.pin[pk]=true;else delete state.pin[pk];save();render();toast(t.checked?_t("Pinned. This light stays on and pays no rent."):_t("Unpinned. The light follows the normal rules again."));}
   else if(c==='aiopt'){state.aiOpt=t.checked;save();}
+  else if(c==='gentle'){state.gentle=t.checked;save();render();toast(t.checked?_t("Gentle mode is on. Lights are never switched off."):_t("Gentle mode is off. Lights switch off when you do not renew them."));}
+  else if(c==='cars'){state.cars=t.checked;save();render();}
   else if(c==='unl'){if(!isAdminNow())return;try{if(t.checked)localStorage.setItem('booklyn:unl','1');else localStorage.removeItem('booklyn:unl');}catch(e){}if(t.checked&&state.coins<999999){state.coins=999999;save();}render();toast(t.checked?_t("Unlimited coins on."):_t("Unlimited coins off."));}
   else if(c==='smod'){ui.smod=t.value;paintSearch();}
   else if(c==='verpage'){var vp=ui.verPick[t.dataset.fid]=ui.verPick[t.dataset.fid]||{};vp[t.dataset.id]=t.value;}
@@ -2882,14 +3357,18 @@ document.addEventListener('change',function(e){
     if(c==='inc'){patch.include=t.checked;if(t.checked&&f.dup)patch.confirmed=true;}
     else if(c==='mod'){patch.mod=t.value;var m2=M(t.value);if(m2&&f.unit>m2.units)patch.unit=m2.units;patch.confirmed=true;}
     else if(c==='unit'){patch.unit=+t.value;patch.confirmed=true;}
-    var y=window.scrollY;
-    IM.commitPatch(fileStore,[f],function(){return patch;}).then(function(r){if(!r.ok)toast(saveErr(r.error));render();window.scrollTo(0,y);});
+    var y=window.scrollY;if(f.status==='imported')ui.reviewOpen=true;
+    IM.commitPatch(fileStore,[f],function(){return patch;}).then(function(r){if(!r.ok)toast(saveErr(r.error));else if(f.status==='imported')toast(_t("Moved. Its notes and questions went with it."));render();window.scrollTo(0,y);});
   }
 });
+document.addEventListener('submit',function(e){var f=e.target;if(!f||!f.dataset||f.dataset.form!=='qbsave')return;e.preventDefault();qbSave(f);});
+document.addEventListener('submit',function(e){var f=e.target;if(!f||!f.dataset)return;
+  if(f.dataset.form==='qsearch'){e.preventDefault();ui.sq=String(new FormData(f).get('q')||(f.querySelector('input')||{}).value||'').trim().slice(0,120);go('#/search');return;}
+  if(f.dataset.form==='remadd'){e.preventDefault();var fd=new FormData(f),mm=M(fd.get('mod')),uu=+fd.get('unit'),dd=String(fd.get('date')||'');if(!mm||!(uu>=1&&uu<=mm.units)||!/^\d{4}-\d{2}-\d{2}$/.test(dd)){toast(_t("Pick a floor and a date."));return;}state.rem[mm.id+':'+uu]=dd;ui.calDay=dd;save();render();toast(_t("Reminder set."));}});
 document.addEventListener('submit',function(e){
   var f=e.target;if(!f||!f.dataset||f.dataset.form!=='snadd')return;e.preventDefault();
-  var rec=fileById(f.dataset.file);if(!rec)return;
-  var fd=new FormData(f),text=String(fd.get('text')||'').trim();if(!text)return;
+  var fd=new FormData(f),rec=fileById(fd.get('file')||f.dataset.file);if(!rec)return;
+  var text=String(fd.get('text')||'').trim();if(!text)return;
   if(state.snotes.length>=SN.MAX_N){toast(_t("You have reached the limit of 2000 notes."));return;}
   var n=SN.make(uid(),rec.id,rec.name,text,fd.get('loc'),Date.now());if(!n)return;
   state.snotes.push(n);save();render();
@@ -2956,7 +3435,8 @@ function isAdminNow(){return !!(SYNC.me&&SYNC.admin);}
 function localDev(){var h=location.hostname;return h==='localhost'||h==='127.0.0.1'||h==='[::1]'||/\.localhost$/.test(h);}
 function unlOn(){if(!isAdminNow())return false;try{return localStorage.getItem('booklyn:unl')==='1';}catch(e){return false;}}
 function canPay(c){return unlOn()||state.coins>=c;}
-function pay(c){if(!unlOn())state.coins-=c;}
+function pay(c,why,mod){if(unlOn())return;state.coins-=c;PL.addLedger(state.ledger,-c,why||_t("Shop"),mod||'');}
+function shopLabel(it){return {tree:_t("Tree"),lamp:_t("Street lamp"),garden:_t("Roof garden"),paint:_t("Paint job"),shield:_t("Shield"),pool:_t("Pool"),fountain:_t("Fountain"),flowers:_t("Flower beds"),fence:_t("Fence"),roofpool:_t("Roof pool"),helipad:_t("Helipad"),solar:_t("Solar panels"),statue:_t("Statue"),bench:_t("Bench"),dish:_t("Satellite dish"),tank:_t("Water tank")}[it]||_t("Shop");}
 /* Testing tools: for admin accounts, or on a local development address. A ?dev=1 link on the public site does nothing. */
 function devOn(){if(isAdminNow())return true;try{return localDev()&&localStorage.getItem('booklyn:dev')==='1';}catch(e){return false;}}
 function syncRender(){

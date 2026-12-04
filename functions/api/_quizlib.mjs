@@ -63,11 +63,24 @@ function sectionsToText(sections) {
 function analysePrompt(material) {
   return `Material from a university lecture. Parts are introduced by ### headings where the file has them.\n"""\n${material}\n"""\n\nBefore any question is written, analyse the material. Reply with one JSON object only:\n{"readable":true or false,"reason":"if the material is unreadable, garbled, or too incomplete to ask good questions: say why in one sentence","language":"en or de or other","subject":"subject area in a few words","concepts":[{"name":"","meaning":"one sentence","quote":"an exact quote copied from the material that supports it, at most 200 characters"}],"relations":["how two concepts relate, one sentence"],"objectives":["what a student should be able to do after this material"]}\nUse at most 8 concepts. Quotes must be copied exactly, never reworded.`;
 }
-function generatePrompt(material, analysis, n, avoid) {
+// Question language and difficulty chosen by the student. 'auto' keeps the language of the material.
+export const LANGS = { auto: '', en: 'English', de: 'German', es: 'Spanish', fr: 'French' };
+export const LEVELS = ['easy', 'mixed', 'hard'];
+function langClause(lang) {
+  const name = LANGS[lang];
+  return name ? `in ${name} (the supporting quote stays exactly as written in the material, whatever its language)` : 'in the language of the material';
+}
+function levelClause(level) {
+  if (level === 'easy') return '\n- Difficulty: easy. Test recall and recognition of the main ideas, with one clearly correct option.';
+  if (level === 'hard') return '\n- Difficulty: hard. Test application and reasoning (which case fits, what follows, why not the alternative). The wrong options are close neighbours of the right one.';
+  return '';
+}
+function generatePrompt(material, analysis, n, avoid, opt) {
+  opt = opt || {};
   const concepts = (analysis.concepts || []).map((c) => `- ${c.name}: ${c.meaning}`).join('\n');
   const rel = (analysis.relations || []).slice(0, 5).map((r) => '- ' + r).join('\n');
   const obj = (analysis.objectives || []).slice(0, 4).map((r) => '- ' + r).join('\n');
-  return `Subject: ${analysis.subject || 'unknown'}\nLanguage of the material: ${analysis.language || 'same as the material'}\nConcepts:\n${concepts}\nRelations:\n${rel || '-'}\nLearning objectives:\n${obj || '-'}\n\nMaterial:\n"""\n${material}\n"""\n\nWrite ${n} multiple-choice questions in the language of the material.\nRules:\n- Test understanding or application (why, how, which case fits, what follows), not single words or trivia (no page numbers, authors or dates unless they are the point).\n- Each question must make sense on its own, without the material in front of the student. Never write "according to the text" or "in the slide".\n- Exactly 4 options: one clearly correct, three plausible but wrong (typical misconceptions or neighbouring concepts). Similar length and style. Never "all of the above" or "none of the above".\n- The correct answer must be supported by the material. You may use subject knowledge to understand it, but never ask about something the material does not support.\n- "quote": copy the sentence from the material that supports the correct answer, exactly, at most 220 characters.\n- "explain": one or two sentences on why the answer is right and, if useful, why a tempting wrong option is wrong.${avoid && avoid.length ? '\n- Avoid these problems from an earlier attempt: ' + avoid.slice(0, 5).join('; ') : ''}\nReply with a JSON array only: [{"q":"","options":["","","",""],"answer":0,"explain":"","quote":"","concept":""}]`;
+  return `Subject: ${analysis.subject || 'unknown'}\nLanguage of the material: ${analysis.language || 'same as the material'}\nConcepts:\n${concepts}\nRelations:\n${rel || '-'}\nLearning objectives:\n${obj || '-'}\n\nMaterial:\n"""\n${material}\n"""\n\nWrite ${n} multiple-choice questions ${langClause(opt.lang)}.\nRules:\n- Test understanding or application (why, how, which case fits, what follows), not single words or trivia (no page numbers, authors or dates unless they are the point).\n- Each question must make sense on its own, without the material in front of the student. Never write "according to the text" or "in the slide".\n- Exactly 4 options: one clearly correct, three plausible but wrong (typical misconceptions or neighbouring concepts). Similar length and style. Never "all of the above" or "none of the above".${levelClause(opt.level)}\n- The correct answer must be supported by the material. You may use subject knowledge to understand it, but never ask about something the material does not support.\n- "quote": copy the sentence from the material that supports the correct answer, exactly, at most 220 characters.\n- "explain": one or two sentences on why the answer is right and, if useful, why a tempting wrong option is wrong.${avoid && avoid.length ? '\n- Avoid these problems from an earlier attempt: ' + avoid.slice(0, 5).join('; ') : ''}\nReply with a JSON array only: [{"q":"","options":["","","",""],"answer":0,"explain":"","quote":"","concept":""}]`;
 }
 function validatePrompt(material, cands) {
   const list = cands.map((c, i) => ({ id: i, q: c.q, options: c.options, answer: c.answer }));
@@ -106,7 +119,9 @@ function shuffleOptions(c) {
 }
 
 // Runs the whole pipeline. ai = { run(model, input) }. Returns { questions, rejected, reason, subject }.
-export async function runPipeline({ ai, model, sections, n = 5 }) {
+export async function runPipeline({ ai, model, sections, n = 5, lang = 'auto', level = 'mixed' }) {
+  if (!Object.prototype.hasOwnProperty.call(LANGS, lang)) lang = 'auto';
+  if (!LEVELS.includes(level)) level = 'mixed';
   const material = sectionsToText(sections).slice(0, MAX_MATERIAL);
   const title = (sections[0] && sections[0].title) || '';
   const ref = (sections[0] && sections[0].ref) || '';
@@ -123,7 +138,7 @@ export async function runPipeline({ ai, model, sections, n = 5 }) {
   let avoid = [];
   for (let round = 0; round < 2 && out.questions.length < n; round++) {
     let raw = null;
-    try { raw = await callJson(ai, model, SYS, generatePrompt(material, analysis, n + 3 - out.questions.length, avoid), 1800, 0.4, '[', ']'); } catch (e) { if (isQuotaError(e)) throw e; raw = null; }
+    try { raw = await callJson(ai, model, SYS, generatePrompt(material, analysis, n + 3 - out.questions.length, avoid, { lang, level }), 1800, 0.4, '[', ']'); } catch (e) { if (isQuotaError(e)) throw e; raw = null; }
     if (!Array.isArray(raw)) { avoid = ['the reply was not a valid JSON array']; continue; }
     const passed = [];
     avoid = [];

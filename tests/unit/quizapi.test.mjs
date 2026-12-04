@@ -110,3 +110,22 @@ test('a used-up Workers AI allowance is reported as a quota error, not swallowed
   const r = await runPipeline({ ai: ai2, model: 'm', sections, n: 5 });
   assert.equal(r.questions.length, 0);
 });
+
+test('question language and difficulty reach the writing prompt; unknown values fall back', async () => {
+  const seen = [];
+  const mk = () => ({ calls: [], async run(model, input) {
+    const user = input.messages[1].content;
+    if (user.includes('analyse the material')) return { response: JSON.stringify(analysis()) };
+    if (user.includes('strict reviewer')) return { response: '[]' };
+    seen.push(user); return { response: '[]' };
+  } });
+  await runPipeline({ ai: mk(), model: 'm', sections, n: 5, lang: 'de', level: 'hard' });
+  assert.ok(seen.length >= 1);
+  assert.match(seen[0], /in German/); assert.match(seen[0], /Difficulty: hard/);
+  seen.length = 0;
+  await runPipeline({ ai: mk(), model: 'm', sections, n: 5, lang: 'klingon', level: 'nonsense' });
+  assert.match(seen[0], /in the language of the material/); assert.doesNotMatch(seen[0], /Difficulty:/);
+  seen.length = 0;
+  await runPipeline({ ai: mk(), model: 'm', sections, n: 5, level: 'easy' });
+  assert.match(seen[0], /Difficulty: easy/);
+});

@@ -47,7 +47,7 @@ def _signal(route):
     route.fulfill(status=status, content_type='application/json', body=json.dumps(body))
 
 def mod(i, code): return {'id': i, 'code': code, 'name': code, 'kw': '', 'h': 20, 'units': 6, 'titles': ['Week %d' % k for k in range(1, 7)], 'base': {}}
-STATE = {'schema': 1, 'name': 'T', 'activeSem': 's1', 'sems': [{'id': 's1', 'name': 'Sem 1', 'start': '2026-09-14', 'demo': False, 'finished': False, 'modules': [mod('mc', 'MATH')]}]}
+STATE = {'schema': 1, 'tour': True, 'name': 'T', 'activeSem': 's1', 'sems': [{'id': 's1', 'name': 'Sem 1', 'start': '2026-09-14', 'demo': False, 'finished': False, 'modules': [mod('mc', 'MATH')]}]}
 
 def device(b, w, touch=False):
     c = b.new_context(viewport={'width': w, 'height': 900}, has_touch=touch, is_mobile=touch); pg = c.new_page(); errs = []; pg.set_default_timeout(20000)

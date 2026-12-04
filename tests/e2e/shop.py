@@ -16,7 +16,7 @@ def check(name, cond, extra=''):
 
 def mod(i, code, h):
     return {'id': 'm%d' % i, 'code': code, 'name': code + ' course', 'kw': code.lower(), 'h': h, 'units': 4, 'titles': ['a', 'b', 'c', 'd'], 'base': {}}
-STATE = {'schema': 1, 'name': 'T', 'activeSem': 's1', 'coins': 2000, 'sems': [
+STATE = {'schema': 1, 'tour': True, 'name': 'T', 'activeSem': 's1', 'coins': 2000, 'sems': [
     {'id': 's1', 'name': 'Semester 1', 'start': '2026-09-14', 'demo': False, 'finished': False, 'modules': [mod(1, 'NET', 215), mod(2, 'DAT', 20), mod(3, 'LAW', 130)]},
     {'id': 's2', 'name': 'Semester 2', 'start': '2027-02-14', 'demo': False, 'finished': False, 'modules': [mod(4, 'ART', 330), mod(5, 'GEO', 45)]}]}
 

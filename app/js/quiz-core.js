@@ -5,7 +5,19 @@
 export var QUIZ_LEN = 5;
 export var PASS_MIN = 4;
 export var PASS_PCT = 80;
-export function isPass(score, total) { return total === QUIZ_LEN && score >= PASS_MIN; }
+/* A check has 5 questions (4 right to pass) or, if the student asks for a longer one, 10 (8 right). Always 80 %. */
+export var LENGTHS = [5, 10];
+export function passMin(total) { return Math.ceil(total * PASS_PCT / 100); }
+export function isPass(score, total) { return LENGTHS.indexOf(total) >= 0 && score >= passMin(total); }
+/* Which question kinds suit a difficulty. The level only orders the choice; it never removes questions, so a quiz still fills up. */
+var LEVEL_KINDS = { easy: ['term', 'stmt'], hard: ['cloze', 'pair', 'ai'] };
+export function levelFit(q, level) {
+  var want = LEVEL_KINDS[level];
+  if (!want) return 0;
+  if (q.src === 'ai' && q.level) return q.level === level ? 0 : (q.level === 'mixed' ? 0.5 : 1);   /* the AI was asked for this level */
+  var k = q.src === 'ai' ? 'ai' : (q.kind || '');
+  return want.indexOf(k) >= 0 ? 0 : 1;
+}
 
 var STOPW = {};('the and for are but not you all can had her was one our out has have this that with from they been were will would there their what about which when your said each she how its who did get may him his than then them these some into only other over such more most very just also like make time even back after use two way could first where those being both under while should because between through during before another does doing against without within along might must much many any own same too off here again once further few nor per via etc eg ie '+
  'der die das und ist ein eine einer eines einem einen nicht mit von zu den dem des sich auf für als auch sie sind wird werden wurde wurden kann können oder aber wenn dass dies diese dieser dieses diesem diesen bei nach aus über unter noch nur wie was wer wo hat haben sein seine ihre ihr zum zur vom im am um bis durch gegen ohne dann denn doch schon sehr mehr alle alles andere anderen einen jede jeder jedes man wir ihr ich du er es '+
@@ -192,7 +204,10 @@ export function selectQuiz(bank, n, seed, opts) {
   if (qs.length < n) { if (!(opts && opts.partial)) return null; n = qs.length; if (!n) return []; }
   var sh = shuffled(qs, seed);
   var missed = sh.filter(function (q) { return s(q).miss > 0; }).sort(function (a, b) { return s(b).miss - s(a).miss; });
+  var lvl = opts && opts.level;
   var rest = sh.filter(function (q) { return !(s(q).miss > 0); }).sort(function (a, b) {
+    var rk = opts && opts.rank ? opts.rank(a) - opts.rank(b) : 0; if (rk) return rk;   /* e.g. slides before long text */
+    var lf = levelFit(a, lvl) - levelFit(b, lvl); if (lf) return lf;
     var ra = (s(a).asked ? 2 + s(a).asked : (a.src === 'ai' ? 0 : 1)), rb = (s(b).asked ? 2 + s(b).asked : (b.src === 'ai' ? 0 : 1));
     return ra - rb;
   });

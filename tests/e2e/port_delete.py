@@ -15,7 +15,7 @@ def check(name, cond, extra=''):
     print(('PASS ' if cond else 'FAIL ') + name + ((' :: ' + str(extra)) if (extra and not cond) else ''))
     if not cond: FAILS.append(name)
 
-STATE = {'schema': 1, 'name': 'T', 'activeSem': 's1', 'sems': [{'id': 's1', 'name': 'Sem 1', 'start': '2026-09-14', 'demo': False, 'finished': False,
+STATE = {'schema': 1, 'tour': True, 'name': 'T', 'activeSem': 's1', 'sems': [{'id': 's1', 'name': 'Sem 1', 'start': '2026-09-14', 'demo': False, 'finished': False,
   'modules': [{'id': 'm1', 'code': 'NET', 'name': 'Networks', 'kw': 'network', 'h': 215, 'units': 4, 'titles': ['One', 'Two', 'Three', 'Four'], 'base': {}}]}]}
 
 VOC = ['router','packet','protocol','segment','address','gateway','frame','switch','subnet','header','payload','checksum','session','buffer','socket','firewall','tunnel','latency','bandwidth','datagram']
@@ -34,6 +34,8 @@ def fresh(b):
     pg = c.new_page(); errs = []
     pg.on('pageerror', lambda e: errs.append(str(e)))
     # test hook: make IndexedDB writes fail on demand
+    # the manage box and the per-file "More" boxes fold away by default: the test opens them like a person would
+    pg.add_init_script("document.addEventListener('DOMContentLoaded',function(){new MutationObserver(function(){document.querySelectorAll('details.managebox,details.morebox').forEach(function(d){if(!d.open)d.open=true;});}).observe(document.body,{childList:true,subtree:true});});")
     pg.add_init_script("""(function(){var p=IDBObjectStore.prototype.put;IDBObjectStore.prototype.put=function(v,k){
       if(window.__failAll||(window.__failName&&v&&v.name===window.__failName)){throw new DOMException('x',window.__failErr||'DataError');}
       return p.apply(this,arguments);};})();""")

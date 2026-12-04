@@ -17,7 +17,7 @@ def check(name, cond, extra=''):
 def mod(i, code, h):
     return {'id': 'm%d' % i, 'code': code, 'name': code + ' course', 'kw': code.lower(), 'h': h, 'units': 4, 'titles': ['a', 'b', 'c', 'd'], 'base': {}}
 def state(**kw):
-    s = {'schema': 1, 'name': 'T', 'activeSem': 's1', 'coins': 20, 'sems': [
+    s = {'schema': 1, 'tour': True, 'name': 'T', 'activeSem': 's1', 'coins': 20, 'sems': [
         {'id': 's1', 'name': 'Semester 1', 'start': '2026-09-14', 'demo': False, 'finished': False, 'modules': [mod(1, 'NET', 215), mod(2, 'DAT', 20), mod(3, 'LAW', 130), mod(4, 'ART', 330)]}]}
     s.update(kw); return s
 OWN = {'cars': [{'id': 'c1', 't': 'sedan', 'h': 5}, {'id': 'c2', 't': 'bus', 'h': 120}, {'id': 'c3', 't': 'taxi', 'h': 48}],

@@ -16,7 +16,7 @@ def check(name, cond, extra=''):
 
 def mod(i, code, kw, h):
     return {'id': 'm%d' % i, 'code': code, 'name': code + ' course', 'kw': kw, 'h': h, 'units': 4, 'titles': ['One', 'Two', 'Three', 'Four'], 'base': {}}
-STATE = {'schema': 1, 'name': 'T', 'activeSem': 's1', 'sems': [{'id': 's1', 'name': 'Sem 1', 'start': '2026-09-14', 'demo': False, 'finished': False,
+STATE = {'schema': 1, 'tour': True, 'name': 'T', 'activeSem': 's1', 'sems': [{'id': 's1', 'name': 'Sem 1', 'start': '2026-09-14', 'demo': False, 'finished': False,
   'modules': [mod(1, 'NET', 'network', 215), mod(2, 'DAT', 'data', 20), mod(3, 'LAW', 'law', 130)]}]}
 
 def fresh(b, reduce=False):
