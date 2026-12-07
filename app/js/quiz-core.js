@@ -5,8 +5,8 @@
 export var QUIZ_LEN = 5;
 export var PASS_MIN = 4;
 export var PASS_PCT = 80;
-/* A check has 5 questions (4 right to pass) or, if the student asks for a longer one, 10 (8 right). Always 80 %. */
-export var LENGTHS = [5, 10];
+/* A check has 5 questions (4 right to pass) or, if the student asks for a longer one, 10, 15 or 20 (always 80 % to pass). */
+export var LENGTHS = [5, 10, 15, 20];
 export function passMin(total) { return Math.ceil(total * PASS_PCT / 100); }
 export function isPass(score, total) { return LENGTHS.indexOf(total) >= 0 && score >= passMin(total); }
 /* Which question kinds suit a difficulty. The level only orders the choice; it never removes questions, so a quiz still fills up. */

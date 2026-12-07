@@ -1,7 +1,7 @@
 /* Booklyn source notes: a note attached to an imported file and, where the file type allows, to a place in it
    (PDF page, slide, or a time in audio/video). Notes point at the file's id, so moving the file to another module
    or floor never breaks the link. Pure logic, no page access.
-   A note: {id, file, text, page (0 = whole file), at (seconds, 0 = none), unsure, created, upd}. */
+   A note: {id, file, text, page (0 = whole file), at (seconds, 0 = none), due ('YYYY-MM-DD' reminder or ''), unsure, created, upd}. */
 export var MAX_N = 2000, MAX_TEXT = 2000;
 var ID_OK = /^[A-Za-z0-9_-]{1,40}$/;
 
@@ -41,7 +41,7 @@ export function clean(list) {
     out.push({
       id: String(n.id), file: String(n.file), text: text,
       page: Math.min(9999, Math.max(0, Math.floor(+n.page || 0))), at: Math.min(172800, Math.max(0, Math.floor(+n.at || 0))),
-      unsure: !!n.unsure, created: +n.created > 0 ? +n.created : 0, upd: +n.upd > 0 ? +n.upd : 0
+      unsure: !!n.unsure, due: /^\d{4}-\d{2}-\d{2}$/.test(String(n.due || '')) ? String(n.due) : '', created: +n.created > 0 ? +n.created : 0, upd: +n.upd > 0 ? +n.upd : 0
     });
   });
   return out;

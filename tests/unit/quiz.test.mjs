@@ -122,3 +122,11 @@ test('local questions remember their page when the text has page breaks', () => 
   const flat = Q.localQuestions(text.replace(/\f/g, ' '), 20);
   flat.forEach((x) => assert.equal(x.page, null));
 });
+
+test('longer checks of 10, 15 and 20 questions need 80 % to pass', () => {
+  assert.deepEqual(Q.LENGTHS, [5, 10, 15, 20]);
+  assert.equal(Q.passMin(15), 12); assert.equal(Q.passMin(20), 16);
+  assert.equal(Q.isPass(12, 15), true); assert.equal(Q.isPass(11, 15), false);
+  assert.equal(Q.isPass(16, 20), true); assert.equal(Q.isPass(15, 20), false);
+  assert.equal(Q.isPass(5, 6), false);
+});

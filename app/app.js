@@ -174,7 +174,7 @@ function clean(s){
   s.gentle=!!s.gentle;s.cars=s.cars!==false;s.onb=!!s.onb;s.tour=!!s.tour;s.calView=s.calView==='list'?'list':'month';
   var qp=s.qprefs&&typeof s.qprefs==='object'&&!Array.isArray(s.qprefs)?s.qprefs:{},sr={};
   if(qp.src&&typeof qp.src==='object'&&!Array.isArray(qp.src))Object.keys(qp.src).slice(0,2000).forEach(function(k){if(ID_OK.test(k)&&(qp.src[k]==='off'||qp.src[k]==='first'))sr[k]=qp.src[k];});
-  s.qprefs={lang:['auto','en','de','es','fr'].indexOf(qp.lang)>-1?qp.lang:'auto',level:['easy','mixed','hard'].indexOf(qp.level)>-1?qp.level:'mixed',len:+qp.len===10?10:5,src:sr};
+  s.qprefs={lang:['auto','en','de','es','fr'].indexOf(qp.lang)>-1?qp.lang:'auto',level:['easy','mixed','hard'].indexOf(qp.level)>-1?qp.level:'mixed',len:QC.LENGTHS.indexOf(+qp.len)>-1?+qp.len:5,review:!!qp.review,src:sr};
   if(QS.MODES.indexOf(s.qRemind)<0)s.qRemind='daily';
   s.qNotify=!!s.qNotify;s.qNotified=/^\d{4}-\d{2}-\d{2}$/.test(String(s.qNotified))?s.qNotified:'';
   if(s.activeSem!==null&&!ID_OK.test(String(s.activeSem)))s.activeSem=null;
@@ -1332,6 +1332,7 @@ function route(){
   if(p[0]==='goals') return {name:'goals'};
   if(p[0]==='account') return {name:'account'};
   if(p[0]==='file'){var ff=fileById(p[1]);return ff?{name:'file',f:ff}:{name:'campus'};}
+  if(p[0]==='read'){var rf0=fileById(p[1]);return rf0&&rf0.status==='imported'?{name:'read',f:rf0,n:+p[2]||0}:{name:'campus'};}
   if(p[0]==='setup') return {name:'setup',mode:p[1]==='module'?'module':''};
   if(p[0]==='m'){
     var m=M(p[1]); if(!m) return {name:'campus'};
@@ -1798,7 +1799,7 @@ async function loadBank(m,u){
 }
 function qLangKey(){var l=state.qprefs.lang;return l==='auto'?'auto':l==='de'?'de':'en';}
 function qLangOpt(){var k=qLangKey();return k==='auto'?undefined:k;}
-function quizSize(){return state.qprefs.len===10?10:QC.QUIZ_LEN;}
+function quizSize(){return QC.LENGTHS.indexOf(+state.qprefs.len)>-1?+state.qprefs.len:QC.QUIZ_LEN;}
 async function prepareQuiz(m,u){
   var lb=await loadBank(m,u);if(lb.fail)return lb;
   var k=lb.k,recs=lb.recs,items=lb.items,bank=lb.bank,qp=state.qprefs,N=quizSize();
@@ -1811,11 +1812,11 @@ async function prepareQuiz(m,u){
   function usable(q){if(offKeys[q.fk])return false;if(qp.lang!=='auto'&&q.src==='ai'&&(q.lang||'auto')!==qp.lang)return false;return true;}
   function view(){return Object.assign({},bank,{q:bank.q.filter(usable)});}
   function freshAi(){return bank.q.filter(function(q){return usable(q)&&q.src==='ai'&&!q.bad&&!(bank.stats[q.id]&&bank.stats[q.id].asked);}).length;}
-  if(aiOn&&aiItems.length){for(var t=0;t<(N>QC.QUIZ_LEN?3:2)&&freshAi()<N+1;t++){var got=-1;try{got=await aiMore(aiItems,bank);}catch(e){got=-1;}if(got<0)break;}}
+  if(aiOn&&aiItems.length){for(var t=0;t<Math.min(6,Math.ceil(N/5)+1)&&freshAi()<N+1;t++){var got=-1;try{got=await aiMore(aiItems,bank);}catch(e){got=-1;}if(got<0)break;}}
   var v=view(),valid=v.q.filter(QC.validQuestion).length,seed=Date.now()&0xffff;
   var sopt={level:qp.level,rank:function(q){return rankOf[q.fk]!==undefined?rankOf[q.fk]:3;}};
   var quiz=QC.selectQuiz(v,N,seed,sopt),notes=[];
-  if(!quiz&&N>QC.QUIZ_LEN){quiz=QC.selectQuiz(v,QC.QUIZ_LEN,seed,sopt);if(quiz)notes.push(_t("Only ")+valid+_pl(valid,' good question was',' good questions were')+_t(" available, so this check has ")+QC.QUIZ_LEN+_t(" questions."));}
+  if(!quiz&&N>QC.QUIZ_LEN){var alt=QC.LENGTHS.filter(function(x){return x<N&&x<=valid;}).pop();if(alt){quiz=QC.selectQuiz(v,alt,seed,sopt);if(quiz)notes.push(_t("Only ")+valid+_pl(valid,' good question was',' good questions were')+_t(" available, so this check has ")+alt+_t(" questions."));}}
   if(!quiz){bankPut(k,bank);return {fail:'few',have:valid,reason:bank.aiReason,aiOn:aiOn};}
   QC.markAsked(bank,quiz.map(function(q){return q.id;}));
   bankPut(k,bank);
@@ -1829,7 +1830,8 @@ function quizPrefsHTML(m,u,compact){
   var h='<details class="qprefs"'+(ui.qpOpen?' open':'')+'><summary>'+_t("Quiz settings")+' <span class="foot">· '+esc(qprefsLine())+'</span></summary><div class="stack" style="margin-top:10px">'
    +'<div class="grid2"><label class="f">'+_t("Question language")+sel('qpl',qp.lang,[['auto',_t("Same as the material")],['en','English'],['de','Deutsch'],['es','Español'],['fr','Français']])+'</label>'
    +'<label class="f">'+_t("Difficulty")+sel('qpv',qp.level,[['easy',_t("Easier: recognise the idea")],['mixed',_t("Mixed")],['hard',_t("Harder: apply and reason")]])+'</label></div>'
-   +'<label class="f">'+_t("Length of the check")+sel('qpn',qp.len,[[5,_t("5 questions (4 right to pass)")],[10,_t("10 questions (8 right to pass)")]])+'</label>'
+   +'<label class="f">'+_t("Length of the check")+sel('qpn',qp.len,[[5,_t("5 questions (4 right to pass)")],[10,_t("10 questions (8 right to pass)")],[15,_t("15 questions (12 right to pass)")],[20,_t("20 questions (16 right to pass)")]])+'</label>'
+   +'<label class="check"><input type="checkbox" data-c="qpr" '+(qp.review?'checked':'')+'><div><div class="t">'+_t("Check the questions before I start")+'</div><div class="s">'+_t("You see the questions and their sources first. You can edit one or replace one that is not relevant.")+'</div></div></label>'
    +'<p class="foot" style="margin:0">'+_t("The language changes how questions are worded. With AI questions on, the whole question follows it, even for German or English slides.")+'</p>';
   if(!compact&&recs.length){
     h+='<div class="stack"><h4 style="margin:0">'+_t("Material for the questions")+'</h4><p class="foot" style="margin:0">'+_t("Slides come first by default. Short slides give better questions than a long script.")+'</p><ul class="list">'
@@ -1843,14 +1845,14 @@ function qprefsLine(){
   return ({auto:_t("same language"),en:'English',de:'Deutsch',es:'Español',fr:'Français'}[qp.lang])+' · '+({easy:_t("easier"),mixed:_t("mixed"),hard:_t("harder")}[qp.level])+' · '+qp.len;
 }
 /* flag a question as irrelevant or unsuitable and get another one right away */
-function replaceQuestion(why){
-  var q=study&&study.quiz&&study.quiz[study.q];if(!q||!q.k)return false;
+function replaceQuestion(why,idx){
+  var ix=idx===undefined?(study?study.q:0):idx,q=study&&study.quiz&&study.quiz[ix];if(!q||!q.k)return false;
   var b=bankGet(q.k);b.q.forEach(function(x){if(x.id===q.id){x.bad=true;x.badWhy=why||'offtopic';}});
   var c=study.ctx||{off:{},rank:{}},qp=state.qprefs,inQ={};study.quiz.forEach(function(x){inQ[x.id]=1;});
   var v=Object.assign({},b,{q:b.q.filter(function(x){return !inQ[x.id]&&!(c.off&&c.off[x.fk])&&(qp.lang==='auto'||x.src!=='ai'||(x.lang||'auto')===qp.lang);})});
   var rep=QC.selectQuiz(v,1,Date.now()&0xffff,{level:qp.level,partial:true,rank:function(x){return c.rank&&c.rank[x.fk]!==undefined?c.rank[x.fk]:3;}});
   var ok=!!(rep&&rep.length);
-  if(ok){QC.markAsked(b,[rep[0].id]);rep[0].k=q.k;study.quiz[study.q]=rep[0];}
+  if(ok){QC.markAsked(b,[rep[0].id]);rep[0].k=q.k;study.quiz[ix]=rep[0];}
   bankPut(q.k,b);
   return ok;
 }
@@ -1859,7 +1861,29 @@ function sourceFileOf(q){return q&&q.fk?FILES.filter(function(f){return f.status
 function sourceHTML(q){
   var line=QC.sourceLine(q);if(!line)return '';
   var f=sourceFileOf(q),page=q.page||0;
-  return '<p class="foot">'+_t("Source: ")+esc(line)+(f?' <button class="btn ghost small" data-a="open" data-id="'+f.id+'" data-page="'+page+'">'+(SN.kindOf(f.name)==='slide'&&page?_t("Open the file"):page?_t("Open at this page"):_t("Open the file"))+'</button>':'')+'</p>';
+  return '<p class="foot">'+_t("Source: ")+esc(line)+(f?' <button class="btn ghost small" data-a="open" data-ext="1" data-id="'+f.id+'" data-page="'+page+'">'+(SN.kindOf(f.name)==='slide'&&page?_t("Open the file"):page?_t("Open at this page"):_t("Open the file"))+'</button>':'')+'</p>';
+}
+/* the edit form of one question, used on the floor page and in the check before a quiz */
+function qbFormHTML(k,q){
+  var L=['A','B','C','D','E'];
+  return '<form class="card stack" data-form="qbsave" data-k="'+k+'" data-id="'+esc(q.id)+'"><label class="f">'+_t("Question")+'<textarea name="q" rows="2" maxlength="320">'+esc(q.q)+'</textarea></label>'
+   +q.o.map(function(o,i){return '<label class="f"><span>'+L[i]+'</span><input type="text" name="o'+i+'" value="'+esc(o)+'" maxlength="220"></label>';}).join('')
+   +'<label class="f">'+_t("Right answer")+'<select name="a">'+q.o.map(function(_,i){return '<option value="'+i+'"'+(i===q.a?' selected':'')+'>'+L[i]+'</option>';}).join('')+'</select></label>'
+   +'<label class="f">'+_t("Explanation")+'<textarea name="e" rows="2" maxlength="500">'+esc(q.e)+'</textarea></label>'
+   +'<div class="row"><button class="btn small" type="submit">'+_t("Save question")+'</button><button class="btn small ghost" type="button" data-a="qbcancel">'+_t("Cancel")+'</button></div></form>';
+}
+/* step "2 · Check the questions": read the quiz first, edit a question or swap one out, then start */
+function reviewQuizHTML(quiz){
+  var L=['A','B','C','D','E'];
+  var h='<section class="card stack"><p class="eyebrow">'+_t("2 · Check the questions")+'</p><h2>'+_t("These are the questions you will get")+'</h2><p class="lede" style="margin:0">'+_t("Read them first. Edit a question, or replace one that is not relevant. Then start the quiz.")+'</p></section><ul class="list">';
+  quiz.forEach(function(q,i){
+    if(q.k&&ui.qbEdit===q.id){h+='<li>'+qbFormHTML(q.k,q)+'</li>';return;}
+    h+='<li><div class="card stack"><div class="t" style="overflow-wrap:anywhere"><strong>'+(i+1)+'. '+esc(q.q)+'</strong></div><ul class="rvopts">'
+     +q.o.map(function(o,j){return '<li'+(j===q.a?' class="ok"':'')+'><span class="k">'+L[j]+'</span><span>'+esc(o)+'</span>'+(j===q.a?' <span class="chip ok">'+_t("Right answer")+'</span>':'')+'</li>';}).join('')+'</ul>'
+     +sourceHTML(q)
+     +(q.k?'<div class="row tight"><button class="btn small ghost" data-a="qbedit" data-id="'+esc(q.id)+'" data-k="'+esc(q.k)+'">'+_t("Edit")+'</button><button class="btn small ghost" data-a="qrvrep" data-i="'+i+'">'+_t("Replace this question")+'</button></div>':'')+'</div></li>';
+  });
+  return h+'</ul><div class="row"><button class="btn" data-a="qrvgo">'+_t("Start the quiz")+'</button></div>';
 }
 /* review and correct what was made for a floor */
 function bankUnitHTML(m,u){
@@ -1869,11 +1893,7 @@ function bankUnitHTML(m,u){
   var h='<details class="stack"'+(ui.qbOpen===k?' open':'')+'><summary><h3 style="display:inline">'+_t("Questions for this floor")+' · '+list.length+'</h3></summary><p class="foot">'+_t("These are the questions the quiz draws from. Fix a wrong answer, rewrite an unclear question, or hide one you do not want.")+'</p><ul class="list">';
   list.slice(0,60).forEach(function(q){
     if(ui.qbEdit===q.id){
-      h+='<li><form class="card stack" data-form="qbsave" data-k="'+k+'" data-id="'+esc(q.id)+'"><label class="f">'+_t("Question")+'<textarea name="q" rows="2" maxlength="320">'+esc(q.q)+'</textarea></label>'
-       +q.o.map(function(o,i){return '<label class="f"><span>'+L[i]+'</span><input type="text" name="o'+i+'" value="'+esc(o)+'" maxlength="220"></label>';}).join('')
-       +'<label class="f">'+_t("Right answer")+'<select name="a">'+q.o.map(function(_,i){return '<option value="'+i+'"'+(i===q.a?' selected':'')+'>'+L[i]+'</option>';}).join('')+'</select></label>'
-       +'<label class="f">'+_t("Explanation")+'<textarea name="e" rows="2" maxlength="500">'+esc(q.e)+'</textarea></label>'
-       +'<div class="row"><button class="btn small" type="submit">'+_t("Save question")+'</button><button class="btn small ghost" type="button" data-a="qbcancel">'+_t("Cancel")+'</button></div></form></li>';
+      h+='<li>'+qbFormHTML(k,q)+'</li>';
     } else {
       h+='<li><div class="item"><div class="grow" style="min-width:0"><div class="t" style="overflow-wrap:anywhere">'+esc(q.q)+'</div><div class="s">'+_t("Right answer: ")+esc(q.o[q.a])+(q.edited?' · '+_t("edited by you"):'')+(q.file?' · '+esc(q.file):'')+'</div></div>'
        +'<div class="row tight"><button class="btn small ghost" data-a="qbedit" data-id="'+esc(q.id)+'" data-k="'+k+'">'+_t("Edit")+'</button><button class="btn small ghost" data-a="qbhide" data-id="'+esc(q.id)+'" data-k="'+k+'">'+_t("Hide")+'</button></div></div></li>';
@@ -1887,7 +1907,7 @@ function qbSave(form){
   var nq={q:String(fd.get('q')||'').replace(/\s+/g,' ').trim(),o:[0,1,2,3,4].slice(0,q.o.length).map(function(i){return String(fd.get('o'+i)||'').trim();}),a:+fd.get('a'),e:String(fd.get('e')||'').trim()};
   var tmp=Object.assign({},q,nq);
   if(!nq.q||!QC.validQuestion(tmp)){toast(_t("Every option needs different text, and the question cannot be empty."));return;}
-  q.q=nq.q;q.o=nq.o;q.a=nq.a;q.e=nq.e;q.edited=true;bankPut(k,b);ui.qbEdit='';ui.qbOpen=k;render();toast(_t("Question saved."));
+  q.q=nq.q;q.o=nq.o;q.a=nq.a;q.e=nq.e;q.edited=true;bankPut(k,b);if(study&&study.quiz)study.quiz.forEach(function(x){if(x.id===id){x.q=nq.q;x.o=nq.o;x.a=nq.a;x.e=nq.e;x.edited=true;}});ui.qbEdit='';ui.qbOpen=k;render();toast(_t("Question saved."));
 }
 
 function newStudy(k){return {k:k,step:'focus',remaining:1500,end:null,running:false,q:0,score:0,picked:null,checks:[false,false,false],passed:false,answers:[],refunded:false,fail:null,have:0,notes:[],quiz:null,reason:'',aiOn:false};}
@@ -1898,7 +1918,7 @@ function goCheck(){
   prepareQuiz(mm,uu).catch(function(){return {fail:'error'};}).then(function(res){
     if(!study||study.k!==key)return;
     study.quiz=res.quiz||null;study.fail=res.fail||null;study.have=res.have||0;study.notes=res.notes||[];study.ctx=res.ctx||null;study.reason=res.reason||'';study.aiOn=!!res.aiOn;
-    study.q=0;study.score=0;study.picked=null;study.answers=[];study.refunded=false;study.step='check';render(true);
+    study.q=0;study.score=0;study.picked=null;study.answers=[];study.refunded=false;study.step=(state.qprefs.review&&study.quiz&&study.quiz.length)?'review':'check';render(true);
   });
 }
 function reportBad(why){
@@ -1938,6 +1958,8 @@ function vStudy(r){
      +("<div class=\"row between\"><span class=\"foot\">"+_t("Already studied this unit?")+"</span><button class=\"btn ghost\" data-a=\"tocheck\">"+_t("Skip to the check")+"</button></div>");
   } else if(study.step==='prep'){
     h+=("<section class=\"card stack\" style=\"text-align:center\"><p class=\"eyebrow\">"+_t("2 · Check")+"</p><h2>"+_t("Preparing your questions…")+"</h2><p class=\"lede\">"+_t("Booklyn is reading your files for this unit. This can take a few seconds the first time"))+(state.aiOpt&&SYNC.me?_t(", and up to a minute when the AI writes and checks new questions"):'')+'.</p></section>';
+  } else if(study.step==='review'&&quiz){
+    h+=reviewQuizHTML(quiz);
   } else if(study.step==='check'&&quiz){
     var q=quiz[study.q],L=['A','B','C','D','E'],srcLine=QC.sourceLine(q);
     h+=("<section class=\"card stack\"><p class=\"eyebrow\">"+_t("2 · Quiz · Question "))+(study.q+1)+_t(" of ")+N+'</p><div class="bar" aria-hidden="true"><i style="width:'+Math.round(study.q/N*100)+'%"></i></div>'
@@ -2006,7 +2028,7 @@ function finSrc(m,q){
   var rec=FILES.filter(function(f){return f.status==='imported'&&f.mod===m.id&&q.fk&&QC.fileKey(f)===q.fk;})[0]||FILES.filter(function(f){return f.status==='imported'&&f.mod===m.id&&f.name===q.file;})[0];
   var pg=FN.pageOf(q),txt=QC.sourceLine(q);
   if(!rec)return '<span class="foot">'+_t("Source: ")+esc(txt)+'</span>';
-  return '<button class="btn small ghost" data-a="open" data-id="'+rec.id+'" data-page="'+pg+'">'+_t("Open ")+esc(txt)+'</button>';
+  return '<button class="btn small ghost" data-a="open" data-ext="1" data-id="'+rec.id+'" data-page="'+pg+'">'+_t("Open ")+esc(txt)+'</button>';
 }
 function finKind(k){return k==='retry'?_t("Retry of missed questions"):k==='focus'?_t("Focused review"):_t("Final practice");}
 function finBar(a,b){return '<div class="bar" aria-hidden="true"><i style="width:'+(b?Math.round(a/b*100):0)+'%"></i></div>';}
@@ -2367,23 +2389,24 @@ function planItems(){
   var sem=curSem();
   if(sem)semDeadlines(sem).forEach(function(d){if(!state.tasksDone[d.id])items.push({date:d.date,kind:'deadline',title:d.title,mod:d.mod||'',to:'#/deadlines'});});
   state.questions.forEach(function(q){if(q.due&&!q.done&&alive[q.mod])items.push({date:q.due,kind:'question',title:q.text,mod:q.mod,to:'#/questions'});});
+  state.snotes.forEach(function(n){if(!n.due)return;var f=fileById(n.file);if(!f||f.status!=='imported')return;var kk=SN.kindOf(f.name);items.push({date:n.due,kind:'note',title:n.text.length>120?n.text.slice(0,120)+'…':n.text,mod:f.mod&&alive[f.mod]?f.mod:'',to:(kk==='page'||kk==='time')?'#/read/'+f.id+'/'+(n.page||n.at||0):'#/file/'+f.id,nid:n.id});});
   Object.keys(state.rem).forEach(function(k){var p=k.split(':'),m=alive[p[0]];if(m&&+p[1]>=1&&+p[1]<=m.units)items.push({date:state.rem[k],kind:'review',title:_t("Review: ")+m.titles[+p[1]-1],mod:m.id,to:'#/m/'+m.id+'/'+p[1],key:k});});
   return items.sort(function(a,b){return a.date<b.date?-1:a.date>b.date?1:0;});
 }
 function planDueNow(){var t=qToday();return planItems().filter(function(i){return i.date<=t;}).length;}
 function planRow(i){
   var m=i.mod?M(i.mod):null,today=qToday(),late=i.date<today;
-  return '<li><div class="item"><span class="kdot k-'+i.kind+'" aria-hidden="true"></span><div class="grow"><div class="t" style="overflow-wrap:anywhere">'+esc(i.title)+'</div><div class="s">'+({deadline:_t("Deadline"),question:_t("Question"),review:_t("Review")}[i.kind])+(m?' · '+esc(m.code):'')+' · '+esc(fmt(i.date))+'</div></div>'
+  return '<li><div class="item"><span class="kdot k-'+i.kind+'" aria-hidden="true"></span><div class="grow"><div class="t" style="overflow-wrap:anywhere">'+esc(i.title)+'</div><div class="s">'+({deadline:_t("Deadline"),question:_t("Question"),review:_t("Review"),note:_t("Note")}[i.kind])+(m?' · '+esc(m.code):'')+' · '+esc(fmt(i.date))+'</div></div>'
    +'<div class="row tight planact">'+(late?'<span class="chip warn">'+_t("Overdue")+'</span>':i.date===today?'<span class="chip">'+_t("Today")+'</span>':'')
-   +'<button class="btn small ghost" data-a="go" data-to="'+esc(i.to)+'">'+_t("Open")+'</button>'+(i.key?'<button class="btn small ghost" data-a="remclear" data-k="'+esc(i.key)+'">'+_t("Clear")+'</button>':'')+'</div></div></li>';
+   +'<button class="btn small ghost" data-a="go" data-to="'+esc(i.to)+'">'+_t("Open")+'</button>'+(i.key?'<button class="btn small ghost" data-a="remclear" data-k="'+esc(i.key)+'">'+_t("Clear")+'</button>':'')+(i.nid?'<button class="btn small ghost" data-a="sndueclear" data-id="'+esc(i.nid)+'">'+_t("Clear")+'</button>':'')+'</div></div></li>';
 }
 function vPlan(){
   var sem=curSem();if(!sem)return vWelcome();
   var now=new Date();if(ui.calY===undefined){ui.calY=now.getFullYear();ui.calM=now.getMonth();}
   var items=planItems(),by=PL.byDay(items),today=qToday(),view=state.calView==='list'?'list':'month';
-  var h='<button class="back" data-a="go" data-to="#/">'+_t("← Campus")+'</button><header class="stack"><p class="eyebrow">'+_t("Plan")+'</p><h1 tabindex="-1" id="h1">'+_t("Your calendar")+'</h1><p class="lede">'+_t("Deadlines, lesson questions with a date and review reminders, all in one place.")+'</p></header>';
+  var h='<button class="back" data-a="go" data-to="#/">'+_t("← Campus")+'</button><header class="stack"><p class="eyebrow">'+_t("Plan")+'</p><h1 tabindex="-1" id="h1">'+_t("Your calendar")+'</h1><p class="lede">'+_t("Deadlines, lesson questions with a date, review reminders and note reminders, all in one place.")+'</p></header>';
   h+='<div class="tabs" role="tablist"><button role="tab" aria-selected="'+(view==='month')+'" data-a="calview" data-v="month">'+_t("Month")+'</button><button role="tab" aria-selected="'+(view==='list')+'" data-a="calview" data-v="list">'+_t("List")+'</button></div>';
-  h+='<ul class="calkey" aria-hidden="true"><li><i class="kdot k-deadline"></i>'+_t("Deadline")+'</li><li><i class="kdot k-question"></i>'+_t("Question")+'</li><li><i class="kdot k-review"></i>'+_t("Review")+'</li></ul>';
+  h+='<ul class="calkey" aria-hidden="true"><li><i class="kdot k-deadline"></i>'+_t("Deadline")+'</li><li><i class="kdot k-question"></i>'+_t("Question")+'</li><li><i class="kdot k-review"></i>'+_t("Review")+'</li><li><i class="kdot k-note"></i>'+_t("Note")+'</li></ul>';
   if(!items.length)h+='<p class="lede">'+_t("Nothing planned yet. Add a deadline, give a question a lesson date, or plan a review below.")+'</p>';
   if(view==='month'){
     var grid=PL.monthGrid(ui.calY,ui.calM),title=new Date(ui.calY,ui.calM,1).toLocaleDateString(LOC(),{month:'long',year:'numeric'}),dn=[1,2,3,4,5,6,7].map(function(d){return new Date(2024,0,d).toLocaleDateString(LOC(),{weekday:'short'});});
@@ -2631,6 +2654,7 @@ function goalPrune(){var f={},n={};FILES.forEach(function(x){f[x.id]=1;});state.
 function snRowHTML(n,rec){
   return '<li class="qrow"><div class="grow"><div class="s">'+snChip(n,rec.name)+(n.unsure?' <span class="chip s-fading">'+_t("Check this location")+'</span>':'')+'</div>'
     +'<textarea class="sntext" data-q="sn" data-id="'+esc(n.id)+'" maxlength="'+SN.MAX_TEXT+'" aria-label="'+esc(_t("Note"))+'">'+esc(n.text)+'</textarea>'
+    +snDueHTML(n)
     +'<div class="row tight">'+((n.page||n.at)?snOpenBtn(n,rec):'')+(n.unsure?'<button class="btn small" data-a="snok" data-id="'+esc(n.id)+'">'+_t("Confirm location")+'</button>':'')
     +(ui.snDel===n.id?'<button class="btn small danger" data-a="sndel2" data-id="'+esc(n.id)+'">'+_t("Remove for good")+'</button><button class="btn small ghost" data-a="sndel0">'+_t("Cancel")+'</button>':'<button class="btn small ghost" data-a="sndel1" data-id="'+esc(n.id)+'">'+_t("Remove")+'</button>')+'</div></div></li>';
 }
@@ -2653,6 +2677,112 @@ function snUnitHTML(m,u){
     var rec=recs[n.file];
     return '<li class="qrow"><div class="grow"><div class="t">'+esc(n.text.length>200?n.text.slice(0,200)+'…':n.text)+'</div><div class="s">'+esc(rec.name)+' '+snChip(n,rec.name)+(n.unsure?' <span class="chip s-fading">'+_t("Check this location")+'</span>':'')+'</div>'
       +'<div class="row tight">'+snOpenBtn(n,rec)+'<button class="btn small ghost" data-a="go" data-to="#/file/'+esc(rec.id)+'">'+_t("Notes")+'</button></div></div></li>';}).join('')+'</ul></section>';
+}
+
+/* ================= reader: a PDF or recording opened inside Booklyn, with notes at the page or time you are on ================= */
+function snDueHTML(n){
+  return '<div class="row tight"><label class="f grow">'+_t("Remind me on (optional)")+'<input type="date" data-c="sndue" data-id="'+esc(n.id)+'" value="'+esc(n.due||'')+'"></label>'+(n.due?'<button class="btn small ghost" data-a="sndueclear" data-id="'+esc(n.id)+'">'+_t("Clear")+'</button>':'')+'</div>';
+}
+function rdIsVideo(name){return /\.(mp4|m4v|mov|webm|mkv)$/i.test(name||'');}
+function rdNotes(f){
+  var k=SN.kindOf(f.name),list=SN.forFile(state.snotes,f.id);
+  return k==='page'?list.filter(function(n){return n.page===(ui.rd?ui.rd.page:1);}):list;
+}
+function rdNoteRow(n,f){
+  var k=SN.kindOf(f.name);
+  return '<li class="qrow"><div class="grow"><div class="s">'+snChip(n,f.name)+'</div>'
+   +'<textarea class="sntext" data-q="sn" data-id="'+esc(n.id)+'" maxlength="'+SN.MAX_TEXT+'" aria-label="'+esc(_t("Note"))+'">'+esc(n.text)+'</textarea>'
+   +snDueHTML(n)
+   +'<div class="row tight">'+(k==='time'&&n.at?'<button class="btn small ghost" data-a="rdseek" data-at="'+n.at+'">'+_t("Go to ")+esc(SN.fmtAt(n.at))+'</button>':'')
+   +(ui.snDel===n.id?'<button class="btn small danger" data-a="rdsndel2" data-id="'+esc(n.id)+'">'+_t("Remove for good")+'</button><button class="btn small ghost" data-a="rdsndel0">'+_t("Cancel")+'</button>':'<button class="btn small ghost" data-a="rdsndel1" data-id="'+esc(n.id)+'">'+_t("Remove")+'</button>')+'</div></div></li>';
+}
+function rdNotesHTML(f){
+  var k=SN.kindOf(f.name),list=rdNotes(f),rd=ui.rd||{};
+  var title=k==='page'?_t("Notes on page ")+rd.page:_t("Notes on this recording");
+  return '<h2>'+title+'</h2>'
+   +'<form class="stack" data-form="rdnote" data-file="'+esc(f.id)+'"><label class="f" for="sntext">'+_t("Your note")+'<textarea id="sntext" name="text" rows="3" maxlength="'+SN.MAX_TEXT+'" placeholder="'+esc(k==='page'?_t("Write what you want to remember about this page…"):_t("Write what you want to remember about this moment…"))+'"></textarea></label>'
+   +'<label class="f">'+_t("Remind me on (optional)")+'<input type="date" name="due"></label>'
+   +'<div class="row"><button class="btn" type="submit">'+(k==='page'?_t("Add a note to this page"):_t("Add a note at this time"))+'</button></div></form>'
+   +(list.length?'<ul class="list">'+list.map(function(n){return rdNoteRow(n,f);}).join('')+'</ul>':'<p class="lede">'+(k==='page'?_t("No notes on this page yet."):_t("No notes on this recording yet."))+'</p>');
+}
+function rdNotesRefresh(){
+  var r=route();if(r.name!=='read')return;
+  var box=$('#rdnotes');if(box)box.innerHTML=rdNotesHTML(r.f);
+}
+function rdBarHTML(){
+  var rd=ui.rd;
+  return '<div class="row rdbar"><button class="btn small ghost" data-a="rdprev" aria-label="'+esc(_t("Previous page"))+'">‹</button>'
+   +'<label class="row tight" style="gap:6px">'+_t("Page")+' <input type="number" id="rdpg" min="1" max="'+(rd.total||9999)+'" value="'+rd.page+'" data-c="rdpage" style="width:5.5em"></label> <span class="foot" id="rdof">'+(rd.total?_t("of ")+rd.total:'')+'</span>'
+   +'<button class="btn small ghost" data-a="rdnext" aria-label="'+esc(_t("Next page"))+'">›</button></div>';
+}
+function vRead(r){
+  var f=r.f,k=SN.kindOf(f.name),m=f.mod?M(f.mod):null;
+  if(!ui.rd||ui.rd.id!==f.id)ui.rd={id:f.id,page:k==='page'?Math.max(1,r.n||1):0,total:0,at:k==='time'?(r.n||0):0,tok:0};
+  if(k==='page'&&r.n>0&&ui.rd.total)ui.rd.page=clamp(r.n,1,ui.rd.total);else if(k==='page'&&r.n>0)ui.rd.page=r.n;
+  var back=m&&f.unit?'#/m/'+m.id+'/'+f.unit:m?'#/m/'+m.id:'#/';
+  var h='<button class="back" data-a="go" data-to="'+back+'">← '+(m?esc(m.code):_t("Campus"))+'</button><header class="stack"><p class="eyebrow">'+_t("Reading")+(m?' · '+esc(m.code)+(f.unit?' · '+esc(_t("Week "))+f.unit:''):'')+'</p><h1 tabindex="-1" id="h1" style="overflow-wrap:anywhere">'+esc(f.name)+'</h1>'
+   +'<div class="row tight"><button class="btn small ghost" data-a="openext" data-id="'+esc(f.id)+'">'+_t("Open in a new tab")+'</button><button class="btn small ghost" data-a="go" data-to="#/file/'+esc(f.id)+'">'+_t("All notes on this file")+'</button></div></header>';
+  h+='<div class="rdgrid"><section class="stack rdmain">'+(k==='page'?rdBarHTML()+'<div class="rdview" id="rdview"><canvas id="rdcv" aria-label="'+esc(_t("Page of the document"))+'"></canvas></div><p class="foot" id="rdmsg" role="status">'+_t("Loading the document…")+'</p>':'<div class="rdview" id="rdview"></div><p class="foot" id="rdmsg" role="status"></p>')+'</section>'
+   +'<section class="card stack rdnotes" id="rdnotes">'+rdNotesHTML(f)+'</section></div>';
+  return h;
+}
+function readStop(){
+  var rd=ui.rd;if(!rd)return;
+  try{if(rd.el){rd.el.pause();rd.el.removeAttribute('src');rd.el.load();}}catch(e){}
+  if(rd.url){try{URL.revokeObjectURL(rd.url);}catch(e){}}
+  try{if(rd.doc)rd.doc.destroy();}catch(e){}
+  ui.rd=null;
+}
+async function readKick(r){
+  var rd=ui.rd,f=r.f;if(!rd||rd.id!==f.id)return;var k=SN.kindOf(f.name),msg=$('#rdmsg');
+  try{
+    if(k==='page'){
+      if(!rd.doc){
+        var b=await dbBlob(f.id);if(!b){if(msg)msg.textContent=_t("This file is missing from storage.");return;}
+        if(!window.pdfjsLib)await loadScript('vendor/pdf.min.js');
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc='vendor/pdf.worker.min.js';
+        rd.doc=await window.pdfjsLib.getDocument({data:await b.arrayBuffer(),isEvalSupported:false,enableXfa:false}).promise;
+        rd.total=rd.doc.numPages;rd.page=clamp(rd.page,1,rd.total);
+      }
+      if(ui.rd!==rd)return;
+      var of=$('#rdof');if(of)of.textContent=_t("of ")+rd.total;var pi=$('#rdpg');if(pi){pi.max=rd.total;pi.value=rd.page;}
+      await rdDraw();
+    } else if(k==='time'){
+      var host=$('#rdview');if(!host)return;
+      if(!rd.el){
+        var bl=await dbBlob(f.id);if(!bl){if(msg)msg.textContent=_t("This file is missing from storage.");return;}
+        rd.url=URL.createObjectURL(bl);
+        var el=document.createElement(rdIsVideo(f.name)?'video':'audio');el.controls=true;el.preload='metadata';el.src=rd.url;el.id='rdmedia';el.setAttribute('aria-label',f.name);
+        el.addEventListener('pause',function(){if(el.isConnected)rd.playing=false;});el.addEventListener('play',function(){rd.playing=true;});
+        if(rd.at)el.addEventListener('loadedmetadata',function(){try{el.currentTime=rd.at;}catch(e){}},{once:true});
+        rd.el=el;
+      }
+      host.appendChild(rd.el);if(rd.playing){try{rd.el.play();}catch(e){}}
+      if(msg)msg.textContent='';
+    } else {
+      if(msg)msg.textContent=_t("Booklyn cannot show this kind of file here.");
+    }
+  }catch(e){if(msg)msg.textContent=_t("Could not open this file.");}
+}
+async function rdDraw(){
+  var rd=ui.rd,cv=$('#rdcv'),msg=$('#rdmsg');if(!rd||!rd.doc||!cv)return;
+  var tok=++rd.tok;
+  try{
+    var page=await rd.doc.getPage(clamp(rd.page,1,rd.total)),host=cv.parentNode,w=Math.max(240,host.clientWidth||600),v0=page.getViewport({scale:1}),dpr=window.devicePixelRatio||1,sc=w/v0.width,vp=page.getViewport({scale:sc*dpr});
+    if(tok!==rd.tok)return;
+    cv.width=Math.floor(vp.width);cv.height=Math.floor(vp.height);cv.style.width=Math.floor(vp.width/dpr)+'px';
+    if(rd.task){try{rd.task.cancel();}catch(e){}}
+    rd.task=page.render({canvasContext:cv.getContext('2d'),viewport:vp});
+    await rd.task.promise;
+    if(msg&&tok===rd.tok)msg.textContent='';
+  }catch(e){if(e&&e.name==='RenderingCancelledException')return;if(msg)msg.textContent=_t("Could not show this page.");}
+}
+function rdPage(p){
+  var rd=ui.rd;if(!rd||!rd.doc)return;
+  p=clamp(Math.floor(+p)||1,1,rd.total);if(p===rd.page){var pi0=$('#rdpg');if(pi0)pi0.value=p;return;}
+  rd.page=p;var pi=$('#rdpg');if(pi)pi.value=p;
+  var to='#/read/'+rd.id+'/'+p;memHash=to;try{history.replaceState(null,'',to);}catch(e){}
+  rdNotesRefresh();rdDraw();
 }
 /* ================= lesson questions (logic in js/questions.js) ================= */
 function qToday(){return QS.isoDay(new Date());}
@@ -2889,8 +3019,9 @@ function render(focus){
   if(state.theme==='light'||state.theme==='dark') document.documentElement.setAttribute('data-theme',state.theme);
   var body;
   if(!state.sems.length&&r.name!=='setup'&&r.name!=='settings'&&r.name!=='account') body=vWelcome();
-  else body=r.name==='campus'?vCampus():r.name==='port'?vPort():r.name==='module'?vModule(r):r.name==='unit'?vUnit(r):r.name==='study'?vStudy(r):r.name==='final'?vFinal(r):r.name==='deadlines'?vDeadlines():r.name==='shop'?vShop():r.name==='coins'?vCoins():r.name==='plan'?vPlan():r.name==='search'?vSearch():r.name==='today'?vToday():r.name==='questions'?vQuestions():r.name==='goals'?vGoals():r.name==='account'?vAccount():r.name==='file'?vFile(r):r.name==='setup'?vSetup(r):vSettings();
+  else body=r.name==='campus'?vCampus():r.name==='port'?vPort():r.name==='module'?vModule(r):r.name==='unit'?vUnit(r):r.name==='study'?vStudy(r):r.name==='final'?vFinal(r):r.name==='deadlines'?vDeadlines():r.name==='shop'?vShop():r.name==='coins'?vCoins():r.name==='plan'?vPlan():r.name==='search'?vSearch():r.name==='today'?vToday():r.name==='questions'?vQuestions():r.name==='goals'?vGoals():r.name==='account'?vAccount():r.name==='file'?vFile(r):r.name==='read'?vRead(r):r.name==='setup'?vSetup(r):vSettings();
   if(r.name!=='study'&&study){pauseTimer();study=null;}
+  if(r.name!=='read'&&ui.rd)readStop();
   $('#app').innerHTML=("<nav class=\"rail\" aria-label=\""+_t("Main")+"\"><div class=\"brand\"><img src=\"icon.svg\" alt=\"\" width=\"30\" height=\"30\">Booklyn<small>"+_t("Keep your lights on")+"</small></div>")+nav(r.name)+'<div class="langrail">'+acctBtn()+langBar()+'</div></nav><main class="main"><div class="langtop">'+acctBtn()+langBar()+'</div>'+body+("</main><nav class=\"tabbar\" aria-label=\""+_t("Main")+"\">")+nav(r.name)+'</nav>'+prevHTML()+tourAutoHTML(r);
   tourMark();
   if(ui.prev&&!ui.prev.focused){var pc=$('.pv [data-a="prevclose"]');if(pc){ui.prev.focused=1;pc.focus({preventScroll:true});}}
@@ -2898,6 +3029,7 @@ function render(focus){
   if(focus){var h1=$('#h1');if(h1)h1.focus({preventScroll:true});window.scrollTo(0,0);}
   if(r.name==='search'){var sqi=$('#sq');if(sqi&&focus&&!ui.sq)sqi.focus({preventScroll:true});indexFiles();}
   if(r.name==='settings') storageInfo();
+  if(r.name==='read') readKick(r);
   if(r.name==='port') voyageKick();
   trafficKick();
 }
@@ -3224,7 +3356,15 @@ document.addEventListener('click',function(e){
       state.lastImport=[];save();render(true);toast(_t("Import undone. The files are back in the Port."));
     });
   }
-  else if(a==='open'){openFile(id,+b.dataset.page||0,+b.dataset.at||0);}
+  else if(a==='open'){var of0=fileById(id),ok0=of0?SN.kindOf(of0.name):'';if(of0&&!b.dataset.ext&&(ok0==='page'||ok0==='time'))go('#/read/'+id+'/'+((+b.dataset.page)||(+b.dataset.at)||0));else openFile(id,+b.dataset.page||0,+b.dataset.at||0);}
+  else if(a==='openext'){openFile(id,ui.rd&&ui.rd.id===id?ui.rd.page||0:0,0);}
+  else if(a==='rdprev'){rdPage((ui.rd?ui.rd.page:1)-1);}
+  else if(a==='rdnext'){rdPage((ui.rd?ui.rd.page:1)+1);}
+  else if(a==='rdseek'){var me=ui.rd&&ui.rd.el;if(me){try{me.currentTime=+b.dataset.at||0;me.play();}catch(e){}}}
+  else if(a==='rdsndel1'){ui.snDel=id;rdNotesRefresh();}
+  else if(a==='rdsndel0'){ui.snDel=null;rdNotesRefresh();}
+  else if(a==='rdsndel2'){state.snotes=state.snotes.filter(function(n){return n.id!==id;});ui.snDel=null;save();rdNotesRefresh();}
+  else if(a==='sndueclear'){state.snotes.forEach(function(n){if(n.id===id){n.due='';n.upd=Date.now();}});save();if(route().name==='read')rdNotesRefresh();else render();}
   else if(a==='sndel1'){ui.snDel=id;render();}
   else if(a==='sndel0'){ui.snDel=null;render();}
   else if(a==='sndel2'){state.snotes=state.snotes.filter(function(n){return n.id!==id;});ui.snDel=null;save();render();}
@@ -3265,6 +3405,8 @@ document.addEventListener('click',function(e){
   else if(a==='swapq'){var swr=replaceQuestion('offtopic');toast(swr?_t("Replaced. The other question will not come back."):_t("There is no other question for this floor right now. This one will not come back."));render();}
   else if(a==='qbedit'){ui.qbEdit=b.dataset.id;ui.qbOpen=b.dataset.k;render();}
   else if(a==='qbcancel'){ui.qbEdit='';render();}
+  else if(a==='qrvrep'){var rvr=replaceQuestion('offtopic',+b.dataset.i);toast(rvr?_t("Replaced. The other question will not come back."):_t("There is no other question for this floor right now."));render();}
+  else if(a==='qrvgo'){if(study&&study.quiz){ui.qbEdit='';study.step='check';study.q=0;study.picked=null;render(true);}}
   else if(a==='qbhide'){var hk=b.dataset.k,hb=bankGet(hk);hb.q.forEach(function(x){if(x.id===b.dataset.id){x.bad=true;x.badWhy='hidden';}});bankPut(hk,hb);ui.qbOpen=hk;render();toast(_t("Hidden. It will not come back."));}
   else if(a==='qbshow'){var sk3=b.dataset.k,sb3=bankGet(sk3);sb3.q.forEach(function(x){if(x.bad)x.bad=false;});bankPut(sk3,sb3);ui.qbOpen=sk3;render();}
   else if(a==='pick'){var i=+b.dataset.i,qz=study.quiz||quizFor(M(study.k.split(':')[0]),+study.k.split(':')[1]),q=qz[study.q],ok=i===q.a;study.picked=i;if(ok)study.score++;study.answers[study.q]={q:q,ok:ok,bad:false};if(q.k){var bk=bankGet(q.k);QC.recordAnswer(bk,q.id,ok);bankPut(q.k,bk);}render();var nb=document.querySelector('[data-a="nextq"]');if(nb)nb.focus();}
@@ -3321,7 +3463,10 @@ document.addEventListener('change',function(e){
     ui.modEdit=em.id;save();render();toast(_t("Module saved."));return;}
   if(c==='qpl'){state.qprefs.lang=['auto','en','de','es','fr'].indexOf(t.value)>-1?t.value:'auto';ui.qpOpen=true;save();render();return;}
   if(c==='qpv'){state.qprefs.level=['easy','mixed','hard'].indexOf(t.value)>-1?t.value:'mixed';ui.qpOpen=true;save();render();return;}
-  if(c==='qpn'){state.qprefs.len=+t.value===10?10:5;ui.qpOpen=true;save();render();return;}
+  if(c==='rdpage'){rdPage(t.value);return;}
+  if(c==='sndue'){var dn=state.snotes.filter(function(n){return n.id===t.dataset.id;})[0];if(dn){dn.due=/^\d{4}-\d{2}-\d{2}$/.test(t.value)?t.value:'';dn.upd=Date.now();save();if(route().name==='read')rdNotesRefresh();else render();if(dn.due)toast(_t("Reminder set."));}return;}
+  if(c==='qpr'){state.qprefs.review=!!t.checked;ui.qpOpen=true;save();render();return;}
+  if(c==='qpn'){state.qprefs.len=QC.LENGTHS.indexOf(+t.value)>-1?+t.value:5;ui.qpOpen=true;save();render();return;}
   if(c==='qps'){if(t.value==='first'||t.value==='off')state.qprefs.src[t.dataset.id]=t.value;else delete state.qprefs.src[t.dataset.id];ui.qpOpen=true;save();render();return;}
   if(c==='quickmod'){if(t.value)go('#/m/'+t.value);return;}
   if(c==='pmod'){ui.pMod=t.value;render();return;}
@@ -3374,6 +3519,18 @@ document.addEventListener('submit',function(e){
   state.snotes.push(n);save();render();
   var i=document.getElementById('sntext');if(i)i.focus();
   toast(_t("Note added."));
+});
+document.addEventListener('submit',function(e){
+  var f=e.target;if(!f||!f.dataset||f.dataset.form!=='rdnote')return;e.preventDefault();
+  var rd=ui.rd,rec=fileById(f.dataset.file);if(!rd||!rec)return;
+  var fd=new FormData(f),text=String(fd.get('text')||'').trim();if(!text)return;
+  if(state.snotes.length>=SN.MAX_N){toast(_t("You have reached the limit of 2000 notes."));return;}
+  var k=SN.kindOf(rec.name),loc=k==='page'?rd.page:k==='time'&&rd.el?Math.floor(rd.el.currentTime||0):0;
+  var n=SN.make(uid(),rec.id,rec.name,text,loc,Date.now());if(!n)return;
+  var due=String(fd.get('due')||'');if(/^\d{4}-\d{2}-\d{2}$/.test(due))n.due=due;
+  state.snotes.push(n);save();rdNotesRefresh();
+  var i=document.getElementById('sntext');if(i)i.focus();
+  toast(due?_t("Note added. Reminder set."):_t("Note added."));
 });
 document.addEventListener('keydown',function(e){var t=e.target;if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)&&t&&t.id==='sntext'&&t.form)t.form.requestSubmit();});
 document.addEventListener('submit',function(e){

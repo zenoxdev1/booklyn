@@ -49,7 +49,7 @@ test('forFile lists whole-file notes first, then by page and time', () => {
 
 test('a note keeps its file when the file moves: it points at the file id only', () => {
   const n = S.make('a', 'f1', 'x.pdf', 'hi', '4', 1);
-  assert.deepEqual(Object.keys(n).sort(), ['at', 'created', 'file', 'id', 'page', 'text', 'unsure', 'upd']);
+  assert.deepEqual(Object.keys(n).sort(), ['at', 'created', 'due', 'file', 'id', 'page', 'text', 'unsure', 'upd']);
 });
 
 test('prune drops notes of removed files', () => {
@@ -65,4 +65,9 @@ test('merge keeps both lists and the newer edit', () => {
   const m = S.merge([mk('a', { text: 'old', upd: 1 })], [mk('a', { text: 'new', upd: 2 }), mk('b')]);
   assert.equal(m.length, 2);
   assert.equal(m.find((n) => n.id === 'a').text, 'new');
+});
+
+test('a reminder date is kept only when it is a real YYYY-MM-DD date', () => {
+  const l = S.clean([mk('a', { due: '2026-12-10' }), mk('b', { due: 'tomorrow' }), mk('c')]);
+  assert.deepEqual(l.map((n) => n.due), ['2026-12-10', '', '']);
 });
